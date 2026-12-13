@@ -112,12 +112,6 @@ export default function LoginPage() {
               Create one
             </Link>
           </div>
-
-          <div className="mt-6 rounded-2xl bg-primary-lighter p-4 text-xs text-ink-muted">
-            <p className="font-semibold text-ink mb-1">Demo admin login</p>
-            <p>Email: admin@jaipur.com</p>
-            <p>Password: admin123</p>
-          </div>
     </AuthLayout>
   )
 }

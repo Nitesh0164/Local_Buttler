@@ -22,8 +22,10 @@ Copy `.env.example` to `.env` and fill it in, or set these as environment variab
 | `DB_URL` | MySQL JDBC URL | `jdbc:mysql://localhost:3306/jaipur_travel?...` |
 | `DB_USERNAME` | MySQL user | `root` |
 | `DB_PASSWORD` | MySQL password | _(empty)_ |
-| `JWT_ACCESS_SECRET` | JWT access token signing key | built-in dev default |
-| `JWT_REFRESH_SECRET` | JWT refresh token signing key | built-in dev default |
+| `JWT_ACCESS_SECRET` | JWT access token signing key, at least 32 random characters | **required** |
+| `JWT_REFRESH_SECRET` | JWT refresh token signing key, at least 32 random characters | **required** |
+| `ADMIN_EMAIL` | Email of the first admin, created at startup | _(none)_ |
+| `ADMIN_PASSWORD` | Password of the first admin, at least 12 characters | _(none)_ |
 | `FRONTEND_URL` | CORS allowed origin | `http://localhost:5173` |
 | `HF_CHAT_API_KEY` | HuggingFace Inference API key | _(empty — chat fallback mode)_ |
 | `HF_CHAT_BASE_URL` | OpenAI-compatible chat API base URL | `https://router.huggingface.co/v1` |

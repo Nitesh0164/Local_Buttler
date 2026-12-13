@@ -2,11 +2,6 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { api } from '../services/api'
 
-// Demo admin for the admin pages, which only use data stored in this browser.
-// It has no backend account or token, so it gives no access to the backend's admin API.
-const DEMO_ADMIN = { id: 'admin_001', name: 'Admin', email: 'admin@jaipur.com', role: 'ADMIN' }
-const DEMO_ADMIN_PASSWORD = 'admin123'
-
 const SIGNED_OUT = { user: null, accessToken: null, refreshToken: null, isAuthenticated: false }
 
 const toSession = ({ user, accessToken, refreshToken }) => ({
@@ -46,13 +41,7 @@ export const useAuthStore = create(
         signup: ({ name, email, password }) =>
           authenticate('/api/auth/signup', { name: name.trim(), email: email.trim(), password }),
 
-        login: async ({ email, password }) => {
-          if (email.trim().toLowerCase() === DEMO_ADMIN.email && password === DEMO_ADMIN_PASSWORD) {
-            set({ ...SIGNED_OUT, user: DEMO_ADMIN, isAuthenticated: true })
-            return { success: true, user: DEMO_ADMIN }
-          }
-          return authenticate('/api/auth/login', { email: email.trim(), password })
-        },
+        login: ({ email, password }) => authenticate('/api/auth/login', { email: email.trim(), password }),
 
         logout: () => {
           const { refreshToken } = get()
@@ -64,7 +53,7 @@ export const useAuthStore = create(
         },
 
         /**
-         * A valid access token, renewed first if it's about to expire. Null for the demo admin.
+         * A valid access token, renewed first if it's about to expire. Null when signed out.
          * Signs the user out if the session can't be renewed.
          */
         getToken: async () => {
@@ -89,9 +78,10 @@ export const useAuthStore = create(
     },
     {
       name: 'complete-jaipur-auth',
-      version: 1,
-      // Version 0 kept accounts and plain-text passwords in the browser. Drop them.
-      migrate: () => SIGNED_OUT,
+      version: 2,
+      // Version 0 kept plain-text passwords in the browser, and version 1 allowed a demo admin
+      // with no backend account. Keep only real sessions.
+      migrate: (state, version) => (version >= 1 && state.refreshToken ? state : SIGNED_OUT),
       partialize: ({ user, accessToken, refreshToken, isAuthenticated }) => ({
         user, accessToken, refreshToken, isAuthenticated,
       }),

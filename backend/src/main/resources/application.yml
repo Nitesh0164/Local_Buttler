@@ -13,7 +13,7 @@ spring:
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/jaipur_travel?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
     username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:12345}
+    password: ${DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 10
@@ -38,10 +38,15 @@ spring:
 
 app:
   jwt:
-    access-secret: ${JWT_ACCESS_SECRET:defaultAccessSecretKeyThatShouldBeChangedInProduction2024!}
-    refresh-secret: ${JWT_REFRESH_SECRET:defaultRefreshSecretKeyThatShouldBeChangedInProduction2024!}
+    access-secret: ${JWT_ACCESS_SECRET:}
+    refresh-secret: ${JWT_REFRESH_SECRET:}
     access-expiration-ms: ${JWT_ACCESS_EXPIRATION:900000}
     refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION:604800000}
+
+  # Created at startup if both are set and the account does not exist yet
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
 
   cors:
     allowed-origins: ${FRONTEND_URL:http://localhost:5173}

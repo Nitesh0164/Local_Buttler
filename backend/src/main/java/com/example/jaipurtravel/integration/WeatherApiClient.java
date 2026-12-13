@@ -20,7 +20,7 @@ public class WeatherApiClient {
 
     public WeatherApiClient(
             RestTemplate restTemplate,
-            @Value("${app.weather.api-key:d87e9a14a97511d19a82c4e581587700}") String apiKey,
+            @Value("${app.weather.api-key:}") String apiKey,
             @Value("${app.weather.base-url:https://api.openweathermap.org/data/2.5}") String baseUrl) {
         this.restTemplate = restTemplate;
         this.apiKey = apiKey;
