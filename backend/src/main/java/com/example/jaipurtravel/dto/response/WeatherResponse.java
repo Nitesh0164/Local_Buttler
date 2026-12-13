@@ -12,6 +12,8 @@ public class WeatherResponse {
     private CurrentWeather current;
     private List<ForecastDay> forecast;
     private String fetchedAt;
+    /** False when no weather provider answered and sample values are returned. */
+    private boolean live;
 
     @Data @Builder
     public static class CurrentWeather {

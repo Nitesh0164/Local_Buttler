@@ -45,9 +45,7 @@ export default function SignupPage() {
 
     setLoading(true)
 
-    await new Promise((r) => setTimeout(r, 500))
-
-    const result = signup({
+    const result = await signup({
       name: form.name,
       email: form.email,
       password: form.password,

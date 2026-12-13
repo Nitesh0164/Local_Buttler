@@ -2,6 +2,7 @@ package com.example.jaipurtravel.service.impl;
 
 import com.example.jaipurtravel.dto.request.ChatMessageRequest;
 import com.example.jaipurtravel.dto.request.GeneratePlannerRequest;
+import com.example.jaipurtravel.dto.request.HotelSearchRequest;
 import com.example.jaipurtravel.dto.response.*;
 import com.example.jaipurtravel.dto.response.PlannerResponse.*;
 import com.example.jaipurtravel.entity.*;
@@ -9,20 +10,41 @@ import com.example.jaipurtravel.exception.ResourceNotFoundException;
 import com.example.jaipurtravel.integration.HuggingFaceClient;
 import com.example.jaipurtravel.repository.*;
 import com.example.jaipurtravel.service.*;
-import com.example.jaipurtravel.dto.response.HotelResponse;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.Month;
+import java.time.format.TextStyle;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+import static com.example.jaipurtravel.service.TripRequestParser.has;
+
+/**
+ * Chat assistant. Facts always come from the database; when an AI key is configured the
+ * model answers in its own words using those facts, otherwise the facts are the answer.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ChatServiceImpl implements ChatService {
+
+    private static final String CITY = "Jaipur";
+    private static final int MAX_DAYS = 14;
+    private static final List<String> STARTERS = List.of(
+            "Plan a 2-day trip under ₹3,000", "Tell me about Hawa Mahal",
+            "How do I get from Ajmeri Gate to Amber Fort?", "Best cafes in Jaipur");
 
     private final ChatSessionRepository sessionRepo;
     private final ChatMessageRepository messageRepo;
@@ -31,78 +53,54 @@ public class ChatServiceImpl implements ChatService {
     private final BusRouteRepository busRouteRepo;
     private final TripRepository tripRepo;
     private final IntentResolverService intentResolver;
+    private final PlaceMatcher placeMatcher;
+    private final ChatRouteFinder routeFinder;
     private final WeatherService weatherService;
-    private final HuggingFaceClient huggingFaceClient;
+    private final HuggingFaceClient aiClient;
     private final HotelService hotelService;
     private final PlannerService plannerService;
+    private final ObjectMapper objectMapper;
 
     @Override
     @Transactional
     public ChatReplyResponse processMessage(ChatMessageRequest req, String email) {
-        User user = findUser(email);
-        String userMessage = req.getMessage() != null ? req.getMessage().trim() : "";
-        ChatSession session = resolveSession(req.getSessionId(), user, req.getMessage());
+        String message = req.getMessage().trim();
+        // Guests (no email) can chat, but nothing is stored for them
+        User user = email != null ? findUser(email) : null;
+        ChatSession session = user != null ? resolveSession(req.getSessionId(), user, message) : null;
+        saveMessage(session, "user", message, MessageType.GENERAL_CHAT);
 
-        // Save user message
-        ChatMessage userMsg = ChatMessage.builder()
-                .session(session).role("user").content(req.getMessage())
-                .messageType(MessageType.GENERAL_CHAT).build();
-        messageRepo.save(userMsg);
-        // ✅ Handle simple greetings directly.
-        // Do not call HuggingFace for "hi", "hello", etc.
-        if (isGreeting(userMessage)) {
-            ChatResult result = new ChatResult(
-                    "Hi! I’m your Jaipur travel assistant. I can help you find places, plan Jaipur trips, suggest bus routes, check weather, and recommend cafes or attractions. What would you like to explore today?",
-                    "DB",
-                    List.of(
-                            "Tell me about Hawa Mahal",
-                            "Plan a 2-day Jaipur trip",
-                            "How do I go from Ajmeri Gate to Amber Fort?"),
-                    null);
+        List<Place> places = placeRepo.findAll();
+        MessageType intent = MessageType.GENERAL_CHAT;
+        ChatResult result = smallTalk(message.toLowerCase());
 
-            ChatMessage assistantMsg = ChatMessage.builder()
-                    .session(session)
-                    .role("assistant")
-                    .content(result.reply)
-                    .messageType(MessageType.GENERAL_CHAT)
-                    .build();
+        if (result == null) {
+            Place mentioned = placeMatcher.find(message, places).orElse(null);
+            intent = intentResolver.resolveIntent(message, mentioned != null);
+            Place place = mentioned != null ? mentioned : placeFromHistory(message, req.getHistory(), places);
+            if (intent == MessageType.GENERAL_CHAT && place != null) intent = MessageType.PLACE_INFO;
+            log.info("Chat intent: {}", intent);
 
-            messageRepo.save(assistantMsg);
+            result = switch (intent) {
+                case PLACE_INFO -> handlePlaceQuery(message, place, places);
+                case ROUTE_INFO -> handleRouteQuery(message, place, places);
+                case WEATHER_INFO -> handleWeatherQuery(message);
+                case ITINERARY_INFO -> handleItineraryQuery(req, message);
+                case TRIP_INFO -> handleTripQuery(user);
+                case FOOD_INFO -> handleFoodQuery(message, place, places);
+                case HOTEL_INFO -> handleHotelQuery(message, place);
+                case GENERAL_CHAT -> handleGeneralChat(message);
+            };
 
-            return ChatReplyResponse.builder()
-                    .sessionId(session.getId())
-                    .messageType(MessageType.GENERAL_CHAT.name())
-                    .reply(result.reply)
-                    .sourceType(result.sourceType)
-                    .suggestions(result.suggestions)
-                    .relatedData(result.relatedData)
-                    .build();
+            // Routes, itineraries and saved trips are exact data, so the AI never rewrites those
+            boolean exact = intent == MessageType.ROUTE_INFO || intent == MessageType.ITINERARY_INFO
+                    || intent == MessageType.TRIP_INFO;
+            if (!exact) result = withAi(result, message, req.getHistory(), places);
         }
 
-        // Detect intent
-        MessageType intent = intentResolver.resolveIntent(req.getMessage());
-        log.info("Chat intent for '{}': {}", truncate(req.getMessage(), 60), intent);
-
-        // Route to handler
-        ChatResult result = switch (intent) {
-            case PLACE_INFO -> handlePlaceQuery(req.getMessage());
-            case ROUTE_INFO -> handleRouteQuery(req.getMessage());
-            case WEATHER_INFO -> handleWeatherQuery(req.getMessage(), req.getCity());
-            case ITINERARY_INFO -> handleItineraryQuery(req);
-            case TRIP_INFO -> handleTripQuery(user);
-            case FOOD_INFO -> handleFoodQuery(req.getMessage());
-            case HOTEL_INFO -> handleHotelQuery(req.getMessage());
-            default -> handleGeneralChat(req.getMessage(), req.getCity());
-        };
-
-        // Save assistant message
-        ChatMessage assistantMsg = ChatMessage.builder()
-                .session(session).role("assistant").content(result.reply)
-                .messageType(intent).build();
-        messageRepo.save(assistantMsg);
-
+        saveMessage(session, "assistant", result.reply, intent);
         return ChatReplyResponse.builder()
-                .sessionId(session.getId())
+                .sessionId(session != null ? session.getId() : null)
                 .messageType(intent.name())
                 .reply(result.reply)
                 .sourceType(result.sourceType)
@@ -111,575 +109,595 @@ public class ChatServiceImpl implements ChatService {
                 .build();
     }
 
-    private boolean isGreeting(String message) {
-        if (message == null || message.isBlank()) {
-            return false;
+    // ── Small talk ──────────────────────────────────────────────────
+
+    private ChatResult smallTalk(String lower) {
+        String clean = lower.replaceAll("[^a-z ]", "").trim();
+        if (clean.matches("(?:hi+|hello+|hey+|namaste|namaskar|good (?:morning|afternoon|evening))(?: there| ji)?")) {
+            return db("Hi! I'm your Jaipur travel assistant. I can plan trips, find bus routes, and tell you about "
+                    + "places, food, hotels and the weather. What would you like to explore?", STARTERS);
         }
-
-        String clean = message.trim().toLowerCase();
-
-        return clean.equals("hi")
-                || clean.equals("hii")
-                || clean.equals("hello")
-                || clean.equals("hey")
-                || clean.equals("hey there")
-                || clean.equals("good morning")
-                || clean.equals("good afternoon")
-                || clean.equals("good evening")
-                || clean.equals("namaste")
-                || clean.equals("namaskar");
+        if (clean.matches("(?:ok(?:ay)? )?(?:thanks?|thank you|thankyou|thx|dhanyavaad|shukriya)(?: so much| a lot)?")) {
+            return db("You're welcome! Anything else you'd like to know about Jaipur?", STARTERS);
+        }
+        if (clean.matches("bye|goodbye|good night|see you")) {
+            return db("Have a wonderful time in Jaipur! 👋", List.of());
+        }
+        return null;
     }
 
-    // ── Intent handlers ─────────────────────────────────────────────
+    // ── Places ──────────────────────────────────────────────────────
 
-    private ChatResult handlePlaceQuery(String message) {
-        String hint = intentResolver.extractPlaceHint(message);
-        List<Place> matches = placeRepo.search(hint);
-        if (matches.isEmpty()) {
-            // Try broader search
-            String[] words = hint.split("\\s+");
-            for (String word : words) {
-                if (word.length() >= 3) {
-                    matches = placeRepo.search(word);
-                    if (!matches.isEmpty())
-                        break;
-                }
-            }
-        }
-
-        if (!matches.isEmpty()) {
-            Place p = matches.get(0);
-            StringBuilder sb = new StringBuilder();
-            sb.append("## ").append(p.getName()).append("\n\n");
-            if (p.getTagline() != null)
-                sb.append("*").append(p.getTagline()).append("*\n\n");
-            if (p.getOverview() != null)
-                sb.append(p.getOverview()).append("\n\n");
-            sb.append("📍 **Area:** ").append(p.getArea()).append("\n");
-            sb.append("🏷️ **Category:** ").append(p.getCategory()).append("\n");
-            if (p.getEntryFee() != null)
-                sb.append("🎟️ **Entry Fee:** ₹").append(p.getEntryFee()).append("\n");
-            if (p.getOpenHours() != null)
-                sb.append("🕐 **Hours:** ").append(p.getOpenHours()).append("\n");
-            if (p.getBestTime() != null)
-                sb.append("⏰ **Best Time:** ").append(p.getBestTime()).append("\n");
-            if (p.getDuration() != null)
-                sb.append("⏱️ **Duration:** ").append(p.getDuration()).append("\n");
-            if (p.getRating() != null)
-                sb.append("⭐ **Rating:** ").append(p.getRating()).append("/5\n");
-            if (p.getTip() != null)
-                sb.append("\n💡 **Tip:** ").append(p.getTip()).append("\n");
-
-            Map<String, Object> related = new LinkedHashMap<>();
-            related.put("placeId", p.getId());
-            related.put("slug", p.getSlug());
-
-            List<String> suggestions = new ArrayList<>();
-            suggestions.add("What are the nearby food options?");
-            suggestions.add("How do I reach " + p.getName() + "?");
-            suggestions.add("Show me similar places");
-
-            return new ChatResult(sb.toString(), "DB", suggestions, related);
-        }
-
-        // Fall back to AI
-        return aiWithContext("The user is asking about a place in Jaipur: \"" + message + "\"", message);
-    }
-
-    private ChatResult handleRouteQuery(String message) {
+    private ChatResult handlePlaceQuery(String message, Place place, List<Place> places) {
         String lower = message.toLowerCase();
-        // Try to extract "from X to Y" pattern
-        String from = null, to = null;
-        int fromIdx = lower.indexOf("from ");
-        int toIdx = lower.indexOf(" to ");
-        if (fromIdx >= 0 && toIdx > fromIdx) {
-            from = message.substring(fromIdx + 5, toIdx).trim();
-            to = message.substring(toIdx + 4).trim().replaceAll("[?.!]", "");
-        }
+        if (place != null) return describePlace(place, lower);
 
-        if (from != null && to != null) {
-            // Search routes containing both stops
-            final String destStop = to;
-            List<com.example.jaipurtravel.entity.BusRoute> fromRoutes = busRouteRepo.findRoutesContainingStop(from);
-            if (!fromRoutes.isEmpty()) {
-                StringBuilder sb = new StringBuilder();
-                sb.append("🚌 **Bus options from ").append(from).append(" to ").append(destStop).append(":**\n\n");
-                int count = 0;
-                for (var route : fromRoutes) {
-                    boolean servesTo = route.getStops().stream()
-                            .anyMatch(s -> s.getStopName().toLowerCase().contains(destStop.toLowerCase()));
-                    if (servesTo) {
-                        sb.append("- **Bus ").append(route.getRouteNo()).append("** (")
-                                .append(route.getFromStop()).append(" → ").append(route.getToStop()).append(")")
-                                .append(" | Fare: ₹").append(route.getFareMin()).append("–₹").append(route.getFareMax())
-                                .append("\n");
-                        count++;
-                    }
-                    if (count >= 5)
-                        break;
-                }
-                if (count == 0) {
-                    sb.append("No direct bus found. Try the Route Planner for one-change options.\n");
-                }
-                sb.append("\n💡 Use the **Route Planner** for detailed stop-by-stop directions.");
-                return new ChatResult(sb.toString(), "DB",
-                        List.of("Show me all bus routes", "What about auto/cab options?"), null);
-            }
-        }
+        // A sight we only know as a neighbour of other places, e.g. Jaigarh Fort
+        ChatResult neighbour = describeNeighbour(lower, places);
+        if (neighbour != null) return neighbour;
 
-        // Generic bus info
-        long totalRoutes = busRouteRepo.count();
-        String reply = "🚌 I can help you find Jaipur city bus routes. Please tell me your starting point and destination.\n\n"
-                +
-                "For example: \"How do I go from Ajmeri Gate to Amber Fort?\"";
-        return new ChatResult(reply, "DB", List.of("Show all bus routes", "Plan a route"), null);
+        List<Place> matches;
+        String title;
+        if (has(lower, "hidden gems?|offbeat|off-beat|lesser[- ]known")) {
+            matches = byCategory(places, "Hidden Gems");
+            title = "💎 **Hidden gems in Jaipur**";
+        } else if (has(lower, "shopping|shop|markets?|bazaars?|bazars?")) {
+            matches = byCategory(places, "Shopping");
+            title = "🛍️ **Where to shop in Jaipur**";
+        } else if (has(lower, "forts?|palaces?|museums?|monuments?|heritage|histor(?:y|ic|ical)")) {
+            matches = byCategory(places, "Heritage");
+            List<Place> specific = matches.stream().filter(p -> {
+                String name = p.getName().toLowerCase();
+                return has(lower, "forts?") && has(name, "fort")
+                        || has(lower, "museums?") && hasTag(p, "museum")
+                        || has(lower, "palaces?") && has(name, "palace|mahal");
+            }).toList();
+            if (!specific.isEmpty()) matches = specific;
+            title = "🏰 **Heritage sights in Jaipur**";
+        } else {
+            matches = places.stream().filter(p -> Boolean.TRUE.equals(p.getMustSee())).toList();
+            title = "📍 **Must-see places in Jaipur**";
+        }
+        if (matches.isEmpty()) return db("I don't have any places listed for that yet.", STARTERS);
+
+        List<Place> top = byRating(matches).limit(6).toList();
+        String reply = title + "\n\n" + top.stream().map(this::placeLine).collect(Collectors.joining("\n"));
+        return db(reply, List.of("Tell me about " + top.get(0).getName(), "Plan a 2-day trip", "Best cafes in Jaipur"));
     }
 
-    private ChatResult handleWeatherQuery(String message, String city) {
-        String targetCity = city != null ? city : "Jaipur";
-        String summary = weatherService.getWeatherSummary(targetCity);
-
+    private ChatResult describePlace(Place p, String lower) {
         StringBuilder sb = new StringBuilder();
-        sb.append("🌤️ **").append(summary).append("**\n\n");
-
-        // Add travel advice
-        try {
-            var advice = weatherService.getTravelAdvice(targetCity);
-            sb.append(advice.getOverallAdvice()).append("\n\n");
-            if (advice.getRecommendations() != null) {
-                sb.append("**Tips:**\n");
-                advice.getRecommendations().forEach(r -> sb.append("- ").append(r).append("\n"));
-            }
-            if (advice.getSuggestedPlaces() != null && !advice.getSuggestedPlaces().isEmpty()) {
-                sb.append("\n**Suggested places for this weather:**\n");
-                advice.getSuggestedPlaces().forEach(
-                        p -> sb.append("- ").append(p.getName()).append(" (").append(p.getReason()).append(")\n"));
-            }
-        } catch (Exception e) {
-            log.warn("Could not add travel advice to chat: {}", e.getMessage());
+        String name = "**" + p.getName() + "**";
+        // Answer the specific question first when there is one
+        if (has(lower, "fees?|tickets?|price|cost|entry|how much")) {
+            sb.append("🎟️ Entry to ").append(name).append(" is **").append(fee(p)).append("**.");
+            if (p.getTip() != null) sb.append("\n\n💡 ").append(p.getTip());
+        } else if (has(lower, "best time|when (?:to|should)")) {
+            sb.append("⏰ The best time to visit ").append(name).append(" is **").append(orUnknown(p.getBestTime()))
+                    .append("**.\n\nHours: ").append(orUnknown(p.getOpenHours())).append(".");
+        } else if (has(lower, "open|close|closed|closing|opening|timings?|hours")) {
+            sb.append("🕐 ").append(name).append(" hours: **").append(orUnknown(p.getOpenHours())).append("**.");
+            if (p.getBestTime() != null) sb.append("\n\nBest time to go: ").append(p.getBestTime()).append(".");
+        } else if (has(lower, "how long|duration|time needed")) {
+            sb.append("⏱️ Plan about **").append(orUnknown(p.getDuration())).append("** for ").append(name).append(".");
+        } else if (has(lower, "near|nearby|around|close to|similar")) {
+            List<String> nearby = list(p.getNearbyJson());
+            sb.append("📍 **Near ").append(p.getName()).append(":** ")
+                    .append(nearby.isEmpty() ? "nothing listed yet." : String.join(", ", nearby) + ".");
+            List<String> food = list(p.getNearbyFoodJson());
+            if (!food.isEmpty()) sb.append("\n\n🍽️ **Food nearby:** ").append(String.join(", ", food)).append(".");
+        } else {
+            sb.append("### ").append(p.getName()).append("\n");
+            sb.append(p.getOverview() != null ? p.getOverview() : orUnknown(p.getShortDesc())).append("\n\n");
+            sb.append("- 📍 **Area:** ").append(orUnknown(p.getArea())).append("\n");
+            sb.append("- 🎟️ **Entry:** ").append(fee(p)).append("\n");
+            sb.append("- 🕐 **Hours:** ").append(orUnknown(p.getOpenHours())).append("\n");
+            sb.append("- ⏰ **Best time:** ").append(orUnknown(p.getBestTime())).append("\n");
+            if (p.getRating() != null) sb.append("- ⭐ **Rating:** ").append(p.getRating()).append("/5\n");
+            if (p.getTip() != null) sb.append("\n💡 ").append(p.getTip());
         }
-
         return new ChatResult(sb.toString(), "DB",
-                List.of("What should I wear?", "Best time to visit forts?", "Plan a trip considering weather"), null);
+                List.of("Food near " + p.getName(), "How do I reach " + p.getName() + "?", "What is near " + p.getName() + "?"),
+                Map.of("placeId", p.getId(), "slug", p.getSlug()));
     }
 
-    private ChatResult handleItineraryQuery(ChatMessageRequest req) {
-        String message = req.getMessage();
+    private ChatResult describeNeighbour(String lower, List<Place> places) {
+        for (Place place : places) {
+            for (String name : list(place.getNearbyJson())) {
+                boolean known = places.stream().anyMatch(p -> p.getName().equalsIgnoreCase(name));
+                if (known || !lower.contains(name.toLowerCase())) continue;
+                String near = places.stream()
+                        .filter(p -> list(p.getNearbyJson()).contains(name))
+                        .map(p -> "**" + p.getName() + "**").limit(3).collect(Collectors.joining(", "));
+                return db("I don't have timings or ticket details for **" + name + "**, but it's close to " + near
+                                + ", so you can combine them in one half-day.",
+                        List.of("Tell me about " + place.getName(), "How do I reach " + place.getName() + "?"));
+            }
+        }
+        return null;
+    }
+
+    // ── Bus routes ──────────────────────────────────────────────────
+
+    private static final List<Pattern> FROM_TO = List.of(
+            Pattern.compile("\\bfrom (.+?) (?:to|till|until) (.+)"),
+            Pattern.compile("\\bbetween (.+?) and (.+)"),
+            Pattern.compile("\\b(?:i am|i'm|im) (?:at|in|near) (.+?)[,.]? (?:and|how|i|want|need) .*?\\b(?:go to|get to|reach|visit|to) (.+)"));
+    private static final Pattern TO_FROM = Pattern.compile("\\b(?:reach|get to|go to|to|for) (.+?) from (.+)");
+    private static final Pattern ONLY_TO = Pattern.compile(
+            "\\b(?:reach|get to|go to|bus(?:es)? (?:to|for)|route to|directions? to|travel to) (.+)");
+    private static final Pattern BARE_TO = Pattern.compile("^(.+?) to (.+)$");
+
+    private ChatResult handleRouteQuery(String message, Place place, List<Place> places) {
+        String text = message.toLowerCase().replaceAll("\\s+", " ").trim();
+        String from = null;
+        String to = null;
+
+        for (Pattern p : FROM_TO) {
+            Matcher m = p.matcher(text);
+            if (m.find()) {
+                from = m.group(1);
+                to = m.group(2);
+                break;
+            }
+        }
+        if (to == null) {
+            Matcher toFrom = TO_FROM.matcher(text);
+            Matcher onlyTo = ONLY_TO.matcher(text);
+            Matcher bareTo = BARE_TO.matcher(text);
+            if (toFrom.find()) {
+                to = toFrom.group(1);
+                from = toFrom.group(2);
+            } else if (onlyTo.find()) {
+                to = onlyTo.group(1);
+            } else if (bareTo.find()) {
+                from = bareTo.group(1);
+                to = bareTo.group(2);
+            } else if (place != null) {
+                to = place.getName();
+            }
+        }
+        if (to == null) {
+            return db("🚌 I can find city buses for you. Where are you starting from, and where do you want to go?",
+                    List.of("Ajmeri Gate to Amber Fort", "Amber Fort to City Palace", "Airport to Hawa Mahal"));
+        }
+
+        List<BusRoute> routes = busRouteRepo.findAll();
+        ChatRouteFinder.Endpoint end = endpoint(to, place, places, routes);
+        if (from == null) return describeHowToReach(end, routes);
+        ChatRouteFinder.Endpoint start = endpoint(from, place, places, routes);
+
+        for (ChatRouteFinder.Endpoint e : List.of(start, end)) {
+            if (e.stop() != null) continue;
+            if (e.place() == null) {
+                return db("I couldn't find a bus stop called **" + e.label() + "**. Try a nearby landmark or main stop, "
+                                + "such as Ajmeri Gate, Chandpole, Badi Chopar, Sanganer or Railway Station.",
+                        List.of("Ajmeri Gate to Amber Fort", "Railway Station to Hawa Mahal"));
+            }
+            return db("🚕 I don't have a bus stop for **" + e.label() + "** (" + e.place().getArea() + "), so an auto or cab is the "
+                            + "easiest way between **" + start.label() + "** and **" + end.label() + "**. Agree the fare before you start.",
+                    List.of("Tell me about " + e.label(), "What is near " + e.label() + "?"));
+        }
+
+        if (ChatRouteFinder.sameStop(start.stop(), end.stop())) {
+            return db("🚶 **" + start.label() + "** and **" + end.label() + "** share the same bus stop (" + end.stop()
+                            + "), so it's easiest to walk or take a short rickshaw ride.",
+                    List.of("Tell me about " + end.label(), "Food near " + end.label()));
+        }
+
+        List<ChatRouteFinder.Journey> journeys = routeFinder.find(start.stop(), end.stop(), routes);
+        if (journeys.isEmpty()) {
+            return db("I couldn't find a bus from **" + start.label() + "** to **" + end.label()
+                            + "**, even with one change. An auto or cab is your best option.",
+                    List.of("How do I reach " + end.label() + "?", "Plan a 2-day trip"));
+        }
+
+        boolean direct = journeys.get(0).legs().size() == 1;
+        StringBuilder sb = new StringBuilder("🚌 **").append(start.label()).append(" → ").append(end.label()).append("**\n\n");
+        if (!direct) sb.append("There's no direct bus, but you can do it with one change:\n\n");
+        for (ChatRouteFinder.Journey journey : journeys) {
+            sb.append("- ").append(journey.legs().stream().map(this::legText).collect(Collectors.joining(", then "))).append("\n");
+        }
+        String closest = Stream.of(start, end)
+                .filter(e -> e.place() != null && !e.label().equalsIgnoreCase(e.stop()))
+                .map(e -> e.stop() + " is the closest stop for " + e.label())
+                .collect(Collectors.joining("; "));
+        if (!closest.isEmpty()) sb.append("\n📍 ").append(closest).append(".");
+        sb.append("\n💡 Check the direction with the conductor before you board.");
+        return db(sb.toString(), List.of("Tell me about " + end.label(), "How do I reach " + end.label() + "?"));
+    }
+
+    private ChatRouteFinder.Endpoint endpoint(String raw, Place current, List<Place> places, List<BusRoute> routes) {
+        String text = cleanStop(raw);
+        boolean pronoun = text.matches("it|there|here|that place|this place");
+        return routeFinder.resolve(pronoun && current != null ? current.getName() : text, places, routes);
+    }
+
+    private ChatResult describeHowToReach(ChatRouteFinder.Endpoint end, List<BusRoute> routes) {
+        if (end.stop() == null) {
+            if (end.place() == null) {
+                return db("I don't know a stop called **" + end.label() + "**. Where are you starting from, and which landmark is it near?",
+                        List.of("Ajmeri Gate to Amber Fort", "Airport to Hawa Mahal"));
+            }
+            return db("🚕 **" + end.label() + "** (" + end.place().getArea() + ") isn't on a bus route I know, so take an auto or cab."
+                            + (end.place().getTip() != null ? "\n\n💡 " + end.place().getTip() : ""),
+                    List.of("Tell me about " + end.label(), "What is near " + end.label() + "?"));
+        }
+        String buses = routeFinder.serving(end.stop(), routes).stream().limit(6)
+                .map(r -> "- **Bus " + r.getRouteNo() + "** (" + r.getFromStop() + " ↔ " + r.getToStop() + ")")
+                .collect(Collectors.joining("\n"));
+        return db("🚌 The stop for **" + end.label() + "** is **" + end.stop() + "**. These buses go there:\n\n" + buses
+                        + "\n\nTell me where you're starting from and I'll find the best one.",
+                List.of("Ajmeri Gate to " + end.label(), "Railway Station to " + end.label(), "Airport to " + end.label()));
+    }
+
+    private String legText(ChatRouteFinder.Leg leg) {
+        BusRoute r = leg.route();
+        StringBuilder sb = new StringBuilder("**Bus ").append(r.getRouteNo()).append("** from ").append(leg.from())
+                .append(" to ").append(leg.to()).append(" (").append(leg.stops()).append(leg.stops() == 1 ? " stop" : " stops");
+        if (r.getFareMin() != null && r.getFareMax() != null) {
+            sb.append(", fare ₹").append(money(r.getFareMin())).append("–₹").append(money(r.getFareMax()));
+        }
+        if (r.getHeadwayMinutes() != null) sb.append(", every ").append(r.getHeadwayMinutes()).append(" min");
+        return sb.append(")").toString();
+    }
+
+    private String cleanStop(String raw) {
+        return raw.replaceAll("[?.!,]", " ")
+                .replaceAll("\\b(?:by|via|using|in) (?:a |the )?(?:bus|city bus|public transport|auto|cab|metro)\\b", " ")
+                .replaceAll("\\b(?:please|now|today|tomorrow|bus|buses|route)\\b", " ")
+                .replaceAll("^\\s*(?:(?:reach|get to|go to|get|go|visit|travel|the)\\s+)+", "")
+                .replaceAll("\\s+", " ").trim();
+    }
+
+    // ── Weather ─────────────────────────────────────────────────────
+
+    private ChatResult handleWeatherQuery(String message) {
+        String lower = message.toLowerCase();
+        List<String> suggestions = List.of("What should I pack?", "Best time to visit Jaipur", "Plan a 2-day trip");
+
+        Month asked = Arrays.stream(Month.values())
+                .filter(m -> has(lower, m == Month.MAY ? "in may|during may"
+                        : m.getDisplayName(TextStyle.FULL, Locale.ENGLISH).toLowerCase()))
+                .findFirst().orElse(null);
+        if (asked != null) return db(seasonText(asked), suggestions);
+        if (has(lower, "season|best time|when (?:to|should)")) return db(bestTimeText(), suggestions);
+
+        WeatherResponse weather = weatherService.getCurrentWeather(CITY);
+        if (!weather.isLive()) {
+            return db("I can't get live weather right now, so here's what's typical for this time of year.\n\n"
+                    + seasonText(LocalDate.now().getMonth()), suggestions);
+        }
+        WeatherTravelAdviceResponse advice = weatherService.getTravelAdvice(CITY);
+        StringBuilder sb = new StringBuilder("🌤️ **").append(weatherService.getWeatherSummary(CITY)).append("**\n\n")
+                .append(advice.getOverallAdvice()).append("\n");
+        advice.getRecommendations().forEach(r -> sb.append("\n- ").append(r));
+        return db(sb.toString(), suggestions);
+    }
+
+    private String seasonText(Month month) {
+        String name = "**Jaipur in " + month.getDisplayName(TextStyle.FULL, Locale.ENGLISH) + "** ";
+        return switch (month) {
+            case NOVEMBER, DECEMBER, JANUARY, FEBRUARY -> "❄️ " + name + "is in the cool, dry season: pleasant days "
+                    + "(about 22–28°C) and cold nights (about 8–13°C). It's ideal for forts and walking. "
+                    + "Carry a jacket for mornings and evenings.";
+            case MARCH, OCTOBER -> "🌤️ " + name + "has warm days (about 31–34°C) and mild nights (about 17–20°C). "
+                    + "It's a good time to visit, with fewer crowds than peak winter.";
+            case APRIL, MAY, JUNE -> "🔥 " + name + "is very hot, often 37–42°C or more. See forts before 10 AM, "
+                    + "stay indoors around midday, and drink plenty of water.";
+            case JULY, AUGUST, SEPTEMBER -> "🌧️ " + name + "is in the monsoon: about 25–34°C, humid, with heavy showers "
+                    + "at times. The hills are green, but fort paths get slippery. Carry an umbrella.";
+        };
+    }
+
+    private String bestTimeText() {
+        return "🗓️ **October to March** is the best time to visit Jaipur, with pleasant days for forts and markets.\n\n"
+                + "- **Nov–Feb:** coolest and busiest, with cold nights\n"
+                + "- **Mar and Oct:** warm, with fewer crowds\n"
+                + "- **Apr–Jun:** very hot, often above 40°C\n"
+                + "- **Jul–Sep:** monsoon, green but humid";
+    }
+
+    // ── Itineraries ─────────────────────────────────────────────────
+
+    private ChatResult handleItineraryQuery(ChatMessageRequest req, String message) {
         String lower = message.toLowerCase();
 
-        // 1. Extract days from message or request
-        int days = req.getDays() != null && req.getDays() > 0 ? req.getDays() : extractNumber(lower, "day");
-        if (days <= 0) days = 2;
-        if (days > 14) days = 14;
+        // What the user just typed wins; earlier preferences only fill the gaps
+        Integer askedDays = TripRequestParser.days(lower);
+        int days = 2;
+        if (askedDays != null) {
+            days = askedDays;
+        } else if (req.getDays() != null && req.getDays() > 0) {
+            days = req.getDays();
+            if (has(lower, "more day|extra day|another day")) days++;
+            if (has(lower, "fewer days|less day|shorter")) days--;
+        }
+        boolean tooLong = days > MAX_DAYS;
+        days = Math.max(1, Math.min(MAX_DAYS, days));
 
-        // 2. Extract budget
-        BigDecimal budget = req.getBudget();
-        if (budget == null || budget.compareTo(BigDecimal.ZERO) <= 0) {
-            budget = extractBudget(lower);
+        BigDecimal budget = TripRequestParser.budget(lower, days);
+        if (budget == null && req.getBudget() != null && req.getBudget().signum() > 0) budget = req.getBudget();
+
+        Set<String> priority = new LinkedHashSet<>(TripRequestParser.interests(lower));
+        if (req.getPriorityInterests() != null) priority.addAll(req.getPriorityInterests());
+        Set<String> interests = new LinkedHashSet<>(priority);
+        if (req.getInterests() != null) interests.addAll(req.getInterests());
+        if (interests.isEmpty()) interests.addAll(List.of("Heritage", "Food"));
+
+        String group = TripRequestParser.group(lower);
+        if (group == null) group = req.getGroupType();
+        String style = TripRequestParser.style(lower);
+        if (style == null) style = req.getTravelStyle();
+        if (style == null || style.isBlank()) style = "family".equals(group) ? "family-friendly" : "comfort";
+
+        PlannerResponse plan = generatePlan(days, budget, interests, priority, style, group);
+        boolean trimmed = false;
+        if (budget != null && total(plan).compareTo(budget) > 0 && !"budget".equals(style)) {
+            PlannerResponse cheaper = generatePlan(days, budget, interests, priority, "budget", group);
+            if (total(cheaper).compareTo(total(plan)) < 0) {
+                plan = cheaper;
+                trimmed = true;
+            }
         }
 
-        // 3. Extract interests
-        List<String> interests = req.getInterests() != null && !req.getInterests().isEmpty()
-                ? req.getInterests() : extractInterests(lower);
+        // Sent back with the next message so "make it cheaper" changes this plan
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("days", days);
+        context.put("budget", budget);
+        context.put("interests", interests);
+        context.put("priorityInterests", priority);
+        context.put("travelStyle", plan.getTravelStyle());
+        context.put("groupType", group);
 
-        // 4. Extract travel style
-        String travelStyle = req.getTravelStyle();
-        if (travelStyle == null || travelStyle.isBlank()) {
-            travelStyle = extractTravelStyle(lower);
-        }
-
-        // 5. Extract group type
-        String groupType = req.getGroupType();
-        if (groupType == null || groupType.isBlank()) {
-            groupType = extractGroupType(lower);
-        }
-
-        // 6. Build planner request and generate
-        GeneratePlannerRequest planReq = new GeneratePlannerRequest();
-        planReq.setCity("jaipur");
-        planReq.setDays(days);
-        planReq.setBudget(budget);
-        planReq.setInterests(interests);
-        planReq.setTravelStyle(travelStyle);
-        planReq.setGroupType(groupType);
-
-        try {
-            PlannerResponse plan = plannerService.generateItinerary(planReq);
-            String reply = formatPlannerResponse(plan, budget);
-            List<String> suggestions = List.of(
-                    "Make it more budget-friendly",
-                    "Add more food spots",
-                    "Show me a heritage-focused version",
-                    "What should I pack?");
-            Map<String, Object> related = new LinkedHashMap<>();
-            related.put("plannerResponse", plan);
-            return new ChatResult(reply, "DB", suggestions, related);
-        } catch (Exception e) {
-            log.error("Planner failed for chat itinerary request, using fallback", e);
-            return buildFallbackItinerary(days, travelStyle, groupType);
-        }
+        return new ChatResult(describePlan(plan, budget, trimmed, tooLong, has(lower, "breakdown")), "DB",
+                List.of("Make this itinerary cheaper", "Add more cafes to this itinerary",
+                        "Make this itinerary more relaxed", "What should I pack?"),
+                Map.of("plannerResponse", plan, "context", context));
     }
 
-    private String formatPlannerResponse(PlannerResponse plan, BigDecimal userBudget) {
-        StringBuilder sb = new StringBuilder();
+    private PlannerResponse generatePlan(int days, BigDecimal budget, Set<String> interests, Set<String> priority,
+                                         String style, String group) {
+        GeneratePlannerRequest request = new GeneratePlannerRequest();
+        request.setCity(CITY);
+        request.setDays(days);
+        request.setBudget(budget);
+        request.setInterests(new ArrayList<>(interests));
+        request.setPriorityInterests(new ArrayList<>(priority));
+        request.setTravelStyle(style);
+        request.setGroupType(group);
+        return plannerService.generateItinerary(request);
+    }
 
-        // Title and summary
-        sb.append("## 🗺️ ").append(plan.getTitle()).append("\n\n");
-        sb.append(plan.getSummary()).append("\n\n");
-
-        // Budget overview
-        PlannerBudget b = plan.getEstimatedBudget();
-        if (b != null) {
-            sb.append("### 💰 Estimated Budget\n");
-            sb.append("- **Total:** ₹").append(b.getTotalEstimatedCost().toPlainString()).append("\n");
-            sb.append("- **Per day:** ₹").append(b.getPerDayCost().toPlainString()).append("\n");
-            sb.append("- Entry fees: ₹").append(b.getPlacesSpend().toPlainString())
-              .append(" | Food: ₹").append(b.getFoodSpend().toPlainString())
-              .append(" | Transport: ₹").append(b.getTransportSpend().toPlainString()).append("\n");
-            if (b.getBudgetVerdict() != null) {
-                sb.append("- 📊 ").append(b.getBudgetVerdict()).append("\n");
-            }
-            sb.append("\n");
+    private String describePlan(PlannerResponse plan, BigDecimal budget, boolean trimmed, boolean tooLong, boolean breakdown) {
+        StringBuilder sb = new StringBuilder("🗺️ Here's your **").append(plan.getDays()).append("-day Jaipur itinerary**");
+        if (plan.getGroupType() != null) {
+            sb.append(" for ").append(switch (plan.getGroupType()) {
+                case "family" -> "a family";
+                case "couple" -> "a couple";
+                case "solo" -> "a solo traveller";
+                default -> plan.getGroupType();
+            });
         }
-
-        // Day-wise itinerary
+        sb.append(".");
+        if (tooLong) sb.append(" I can plan up to ").append(MAX_DAYS).append(" days at a time.");
+        sb.append("\n\n");
         for (PlannerDay day : plan.getDayPlans()) {
-            sb.append("### 📅 Day ").append(day.getDayNumber()).append(": ").append(day.getTheme()).append("\n");
-            if (day.getEstimatedDayCost() != null) {
-                sb.append("*Estimated day cost: ₹").append(day.getEstimatedDayCost().toPlainString()).append("*\n\n");
-            }
-
-            // Group stops by time of day
-            Map<String, List<PlannerStop>> byTime = new LinkedHashMap<>();
-            for (PlannerStop stop : day.getStops()) {
-                String time = stop.getSuggestedTimeOfDay() != null ? stop.getSuggestedTimeOfDay() : "anytime";
-                byTime.computeIfAbsent(capitalize(time), k -> new ArrayList<>()).add(stop);
-            }
-
-            for (var entry : byTime.entrySet()) {
-                sb.append("**").append(getTimeEmoji(entry.getKey())).append(" ").append(entry.getKey()).append(":**\n");
-                for (PlannerStop stop : entry.getValue()) {
-                    sb.append("- **").append(stop.getPlaceName()).append("**");
-                    if (stop.getArea() != null) sb.append(" (").append(stop.getArea()).append(")");
-                    if (stop.getEstimatedSpend() != null && stop.getEstimatedSpend().compareTo(BigDecimal.ZERO) > 0) {
-                        sb.append(" — ~₹").append(stop.getEstimatedSpend().toPlainString());
-                    }
-                    sb.append("\n");
-                    if (stop.getDuration() != null) sb.append("  ⏱️ ").append(stop.getDuration()).append("\n");
-                    if (stop.getTip() != null) sb.append("  💡 ").append(stop.getTip()).append("\n");
-                }
-                sb.append("\n");
-            }
-
-            if (day.getNotes() != null && !day.getNotes().isEmpty()) {
-                for (String note : day.getNotes()) {
-                    sb.append("📌 ").append(note).append("\n");
-                }
-                sb.append("\n");
-            }
+            sb.append("- **Day ").append(day.getDayNumber()).append(":** ")
+                    .append(day.getStops().isEmpty() ? "Free day to explore at your own pace"
+                            : day.getStops().stream().map(PlannerStop::getPlaceName).collect(Collectors.joining(" → ")))
+                    .append("\n");
         }
 
-        // Transport tips
-        if (plan.getTransportSummary() != null && !plan.getTransportSummary().isEmpty()) {
-            sb.append("### 🚌 Transport Tips\n");
-            for (String tip : plan.getTransportSummary()) {
-                sb.append("- ").append(tip).append("\n");
+        BigDecimal total = total(plan);
+        sb.append("\n💰 **About ₹").append(money(total)).append("** per person, not including your hotel.");
+        if (budget != null) {
+            BigDecimal left = budget.subtract(total);
+            if (left.signum() >= 0) {
+                sb.append(" That leaves ₹").append(money(left)).append(" of your ₹").append(money(budget)).append(" budget.");
+            } else {
+                sb.append(" That's ₹").append(money(left.negate())).append(" over your ₹").append(money(budget))
+                        .append(" budget. Fewer days would bring it down.");
             }
-            sb.append("\n");
+            if (trimmed) sb.append(" I kept food and transport simple to save money.");
         }
-
-        // General notes
-        if (plan.getNotes() != null && !plan.getNotes().isEmpty()) {
-            sb.append("### 📝 Good to Know\n");
-            for (String note : plan.getNotes()) {
-                sb.append("- ").append(note).append("\n");
-            }
+        if (breakdown) {
+            PlannerBudget cost = plan.getEstimatedBudget();
+            sb.append("\n\n**Cost breakdown**\n")
+                    .append("- Tickets and activities: ₹").append(money(cost.getPlacesSpend())).append("\n")
+                    .append("- Food: ₹").append(money(cost.getFoodSpend())).append("\n")
+                    .append("- Local transport: ₹").append(money(cost.getTransportSpend())).append("\n")
+                    .append("- Extras: ₹").append(money(cost.getMiscSpend())).append("\n\n")
+                    .append("💡 To save more, use city buses and add free places such as Panna Meena Ka Kund.");
         }
-
         return sb.toString();
     }
 
-    private String getTimeEmoji(String time) {
-        if (time == null) return "🕐";
-        String lower = time.toLowerCase();
-        if (lower.contains("morning")) return "🌅";
-        if (lower.contains("afternoon")) return "☀️";
-        if (lower.contains("evening")) return "🌇";
-        if (lower.contains("night")) return "🌙";
-        return "🕐";
-    }
-
-    private String capitalize(String s) {
-        if (s == null || s.isEmpty()) return s;
-        return s.substring(0, 1).toUpperCase() + s.substring(1);
-    }
-
-    private BigDecimal extractBudget(String lower) {
-        // Match patterns like "₹5000", "5000/day", "under 3000", "rs 5000"
-        try {
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("(?:₹|rs\\.?|inr)?\\s*(\\d{3,6})")
-                    .matcher(lower);
-            if (m.find()) {
-                return new BigDecimal(m.group(1));
-            }
-        } catch (Exception ignored) {}
-        return null;
-    }
-
-    private List<String> extractInterests(String lower) {
-        List<String> interests = new ArrayList<>();
-        Map<String, String> keywordMap = Map.ofEntries(
-                Map.entry("heritage", "Heritage"), Map.entry("historical", "Heritage"),
-                Map.entry("fort", "Heritage"), Map.entry("palace", "Heritage"),
-                Map.entry("food", "Food"), Map.entry("cafe", "Cafes"),
-                Map.entry("restaurant", "Food"), Map.entry("shopping", "Shopping"),
-                Map.entry("market", "Shopping"), Map.entry("bazaar", "Shopping"),
-                Map.entry("nightlife", "Nightlife"), Map.entry("bar", "Bars"),
-                Map.entry("museum", "Heritage"), Map.entry("temple", "Heritage")
-        );
-        Set<String> added = new HashSet<>();
-        for (var entry : keywordMap.entrySet()) {
-            if (lower.contains(entry.getKey()) && added.add(entry.getValue())) {
-                interests.add(entry.getValue());
-            }
-        }
-        if (interests.isEmpty()) {
-            interests.add("Heritage");
-            interests.add("Food");
-        }
-        return interests;
-    }
-
-    private String extractTravelStyle(String lower) {
-        if (lower.contains("budget") || lower.contains("cheap")) return "budget";
-        if (lower.contains("premium") || lower.contains("luxury")) return "premium";
-        if (lower.contains("relax")) return "relaxed";
-        if (lower.contains("family")) return "family-friendly";
-        if (lower.contains("fast") || lower.contains("packed")) return "fast-paced";
-        return "comfort";
-    }
-
-    private String extractGroupType(String lower) {
-        if (lower.contains("family") || lower.contains("kid") || lower.contains("child")) return "family";
-        if (lower.contains("couple") || lower.contains("romantic")) return "couple";
-        if (lower.contains("solo") || lower.contains("alone")) return "solo";
-        if (lower.contains("friend")) return "friends";
-        return null;
-    }
-
-    private ChatResult buildFallbackItinerary(int days, String style, String group) {
-        List<Place> places = placeRepo.findFeaturedByCity("jaipur");
-        if (places.isEmpty()) places = placeRepo.findAll();
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("## 🗺️ Your ").append(days).append("-Day Jaipur Itinerary\n\n");
-        sb.append("Here's a curated plan based on Jaipur's top-rated spots:\n\n");
-
-        int perDay = Math.min(4, Math.max(1, places.size() / Math.max(days, 1)));
-        int idx = 0;
-        for (int d = 1; d <= days && idx < places.size(); d++) {
-            sb.append("### 📅 Day ").append(d).append("\n");
-            for (int s = 0; s < perDay && idx < places.size(); s++, idx++) {
-                Place p = places.get(idx);
-                sb.append("- **").append(p.getName()).append("**");
-                if (p.getArea() != null) sb.append(" (").append(p.getArea()).append(")");
-                if (p.getEntryFee() != null) sb.append(" — ₹").append(p.getEntryFee());
-                sb.append("\n");
-            }
-            sb.append("\n");
-        }
-        sb.append("💡 Start early (8 AM) to make the most of your day!\n");
-        sb.append("🚌 Use city buses or auto-rickshaws to get around.\n");
-
-        return new ChatResult(sb.toString(), "DB",
-                List.of("Tell me more about Day 1", "Add food spots", "Make it budget-friendly"), null);
+    private BigDecimal total(PlannerResponse plan) {
+        return plan.getEstimatedBudget().getTotalEstimatedCost();
     }
 
     private ChatResult handleTripQuery(User user) {
-        List<com.example.jaipurtravel.entity.Trip> trips = tripRepo.findByUserOrderByCreatedAtDesc(user);
+        // The Saved Trips page keeps trips in the browser, so the database may not have them
+        List<Trip> trips = user != null ? tripRepo.findByUserOrderByCreatedAtDesc(user) : List.of();
         if (trips.isEmpty()) {
-            return new ChatResult("You don't have any saved trips yet. " +
-                    "Let me help you plan one! Just tell me how many days and your interests.", "DB",
-                    List.of("Plan a 2-day trip", "Show me popular places"), null);
+            return db("You'll find your trips on the **Saved Trips** page. To add one from here, ask me to plan a trip, "
+                    + "then tap the bookmark icon at the top.", List.of("Plan a 2-day trip", "Plan a weekend trip for a couple"));
         }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("📁 **Your saved trips:**\n\n");
-        for (var trip : trips) {
-            sb.append("- **").append(trip.getTitle()).append("** | ")
-                    .append(trip.getDays()).append(" days | ")
-                    .append(trip.getCity()).append(" | ₹").append(trip.getTotalCost())
-                    .append(" | ").append(trip.getCreatedAt().toLocalDate())
-                    .append("\n");
-        }
-        sb.append("\nYou can view full details from the **My Trips** section.");
-
-        Map<String, Object> related = new LinkedHashMap<>();
-        related.put("tripCount", trips.size());
-        return new ChatResult(sb.toString(), "DB",
-                List.of("Show details of my latest trip", "Plan a new trip"), related);
+        String lines = trips.stream()
+                .map(t -> "- **" + t.getTitle() + "**: " + t.getDays() + " days, ₹" + t.getTotalCost())
+                .collect(Collectors.joining("\n"));
+        return new ChatResult("📁 **Your saved trips**\n\n" + lines, "DB", List.of("Plan a 2-day trip"),
+                Map.of("tripCount", trips.size()));
     }
 
-    private ChatResult handleHotelQuery(String message) {
+    // ── Hotels ──────────────────────────────────────────────────────
+
+    private ChatResult handleHotelQuery(String message, Place place) {
         String lower = message.toLowerCase();
-
-        // Extract budget hint
-        java.math.BigDecimal budgetMax = null;
-        if (lower.contains("under ") || lower.contains("below ") || lower.contains("less than ")) {
-            try {
-                String[] parts = lower.split("[^\\d]+");
-                for (String p : parts) {
-                    if (p.length() >= 3) {
-                        budgetMax = new java.math.BigDecimal(p);
-                        break;
-                    }
-                }
-            } catch (Exception ignored) {}
+        BigDecimal budgetMax = TripRequestParser.budget(lower, 1);
+        String area = Stream.of("mi road", "bani park", "c-scheme", "vaishali nagar", "malviya nagar", "tonk road",
+                        "amer road", "sindhi camp", "mansarovar", "airport", "civil lines", "johari bazaar")
+                .filter(lower::contains).findFirst().orElse(null);
+        String areaLabel = area;
+        if (area == null && place != null && place.getArea() != null) {
+            area = place.getArea().split(",")[0];
+            // Hotel listings use street names for these areas
+            if (area.equalsIgnoreCase("Old City")) area = "johari bazaar";
+            else if (area.toLowerCase().contains("amer")) area = "amer";
+            areaLabel = place.getName();
         }
 
-        // Extract area hint
-        String area = null;
-        for (String a : List.of("mi road", "bani park", "c-scheme", "vaishali nagar",
-                "malviya nagar", "tonk road", "amer road", "sindhi camp",
-                "mansarovar", "airport", "civil lines", "johari bazaar")) {
-            if (lower.contains(a)) { area = a; break; }
-        }
-
-        var req = new com.example.jaipurtravel.dto.request.HotelSearchRequest();
-        req.setCity("jaipur");
-        req.setArea(area);
-        req.setBudgetMax(budgetMax);
-        req.setSearchText(null);
-
-        var hotels = hotelService.searchHotels(req);
+        List<HotelResponse> hotels = searchHotels(area, budgetMax);
+        boolean noneInArea = hotels.isEmpty() && area != null;
+        if (noneInArea) hotels = searchHotels(null, budgetMax);
+        List<String> suggestions = List.of("Budget hotels under ₹2,000", "Luxury hotels in Jaipur", "Hotels near Amber Fort");
         if (hotels.isEmpty()) {
-            return new ChatResult(
-                    "🏨 I couldn't find hotels matching your criteria. Try the **Hotels** page to search with full filters!",
-                    "DB",
-                    List.of("Show all hotels in Jaipur", "Hotels near Hawa Mahal", "Budget hotels under ₹2000"),
-                    null);
+            return db("🏨 I couldn't find a hotel matching that. Try a higher price or a different area.", suggestions);
         }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("Here are some estimated hotel options in Jaipur");
-        if (area != null) sb.append(" near ").append(area);
-        if (budgetMax != null) sb.append(" under ₹").append(budgetMax.toPlainString());
-        sb.append(". Live prices are currently unavailable, so I’m showing estimated ranges from our Jaipur hotel database.\n\n");
+        Comparator<HotelResponse> byPrice = Comparator.comparing(
+                h -> h.getPriceMin() != null ? h.getPriceMin() : BigDecimal.ZERO);
+        if (has(lower, "cheap|cheapest|budget|hostels?|low[- ]cost")) {
+            hotels = hotels.stream().sorted(byPrice).toList();
+        } else if (has(lower, "luxury|premium|5[- ]star|royal|best")) {
+            hotels = hotels.stream().sorted(byPrice.reversed()).toList();
+        }
 
+        StringBuilder sb = new StringBuilder("🏨 **Hotels in Jaipur");
+        if (areaLabel != null && !noneInArea) sb.append(" near ").append(areaLabel);
+        if (budgetMax != null) sb.append(" under ₹").append(money(budgetMax));
+        sb.append("**\n\n");
+        if (noneInArea) sb.append("I don't have any listed near ").append(areaLabel).append(", so here are options across the city.\n\n");
         hotels.stream().limit(5).forEach(h -> {
-            sb.append("- **").append(h.getName()).append("** | ")
-              .append(h.getArea()).append(" | ");
-            if (h.getStarRating() != null) sb.append("⭐".repeat(Math.min(h.getStarRating(), 5))).append(" | ");
-            if (h.getPriceMin() != null) sb.append("₹").append(h.getPriceMin().toPlainString());
-            if (h.getPriceMax() != null) sb.append("–₹").append(h.getPriceMax().toPlainString());
-            sb.append("/night");
-            if (h.getCheapestVendor() != null) sb.append(" via ").append(h.getCheapestVendor());
+            sb.append("- **").append(h.getName()).append("**");
+            if (h.getArea() != null) sb.append(", ").append(h.getArea());
+            if (h.getStarRating() != null) sb.append(", ").append(h.getStarRating()).append("-star");
+            if (h.getPriceMin() != null) {
+                sb.append(", ₹").append(money(h.getPriceMin()));
+                if (h.getPriceMax() != null) sb.append("–₹").append(money(h.getPriceMax()));
+                sb.append(" a night");
+            }
             sb.append("\n");
         });
-
-        sb.append("\n💡 Visit the **Hotels** page for live prices, date search, and full filters.");
-
-        Map<String, Object> related = new LinkedHashMap<>();
-        related.put("hotelCount", hotels.size());
-        related.put("priceType", "ESTIMATED");
-
-        return new ChatResult(sb.toString(), "DB",
-                List.of("Hotels near Amber Fort", "Budget hotels under ₹2000", "Luxury hotels in Jaipur"),
-                related);
+        sb.append("\nThese are estimated prices, so check with the hotel before you book.");
+        return new ChatResult(sb.toString(), "DB", suggestions, Map.of("hotelCount", hotels.size(), "priceType", "ESTIMATED"));
     }
 
-    private ChatResult handleFoodQuery(String message) {
-        List<Place> foodPlaces = new ArrayList<>();
-        foodPlaces.addAll(placeRepo.findByCategoryIgnoreCase("Cafes"));
-        foodPlaces.addAll(placeRepo.findByCategoryIgnoreCase("Bars"));
-        foodPlaces.addAll(placeRepo.findByTag("food"));
-        foodPlaces.addAll(placeRepo.findByTag("dining"));
-        // Deduplicate
-        Set<Long> seen = new HashSet<>();
-        foodPlaces = foodPlaces.stream().filter(p -> seen.add(p.getId())).collect(Collectors.toList());
-
-        if (foodPlaces.isEmpty()) {
-            return aiWithContext("User is asking about food/dining in Jaipur: \"" + message + "\"", message);
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("🍽️ **Food & Dining in Jaipur:**\n\n");
-        for (Place p : foodPlaces) {
-            sb.append("- **").append(p.getName()).append("** | ")
-                    .append(p.getCategory()).append(" | ").append(p.getArea());
-            if (p.getRating() != null)
-                sb.append(" | ⭐ ").append(p.getRating());
-            if (p.getEstimatedSpend() != null)
-                sb.append(" | ~₹").append(p.getEstimatedSpend());
-            sb.append("\n");
-            if (p.getTagline() != null)
-                sb.append("  _").append(p.getTagline()).append("_\n");
-        }
-
-        return new ChatResult(sb.toString(), "DB",
-                List.of("Which one is best for couples?", "Budget food options?", "Best rooftop cafes?"), null);
+    private List<HotelResponse> searchHotels(String area, BigDecimal budgetMax) {
+        HotelSearchRequest search = new HotelSearchRequest();
+        search.setCity("jaipur");
+        search.setArea(area);
+        search.setBudgetMax(budgetMax);
+        return hotelService.searchHotels(search);
     }
 
-    private ChatResult handleGeneralChat(String message, String city) {
-        // Build context from DB
-        String context = buildContext(city);
-        return aiWithContext(context, message);
+    // ── Food ────────────────────────────────────────────────────────
+
+    private ChatResult handleFoodQuery(String message, Place place, List<Place> places) {
+        String lower = message.toLowerCase();
+
+        if (place != null) {
+            // "What should I order at Lassiwala" is about the place itself
+            if (List.of("Food", "Cafes", "Bars").contains(place.getCategory())) return describePlace(place, lower);
+            List<String> nearby = list(place.getNearbyFoodJson());
+            if (!nearby.isEmpty()) {
+                return db("🍽️ **Food near " + place.getName() + "**\n\n"
+                                + nearby.stream().map(n -> "- " + n).collect(Collectors.joining("\n")),
+                        List.of("Tell me about Lassiwala", "Best cafes in Jaipur", "How do I reach " + place.getName() + "?"));
+            }
+        }
+
+        List<Place> matches;
+        String title;
+        List<String> others = List.of();
+        if (has(lower, "rooftop")) {
+            matches = places.stream().filter(p -> hasTag(p, "rooftop")).toList();
+            title = "🌇 **Rooftop spots in Jaipur**";
+            others = places.stream()
+                    .flatMap(p -> list(p.getNearbyFoodJson()).stream()
+                            .filter(n -> n.toLowerCase().contains("rooftop")).map(n -> n + " (near " + p.getName() + ")"))
+                    .limit(1).toList();
+        } else if (has(lower, "bars?|pubs?|nightlife|cocktails?|party")) {
+            matches = byCategory(places, "Bars");
+            title = "🍸 **Bars and nightlife in Jaipur**";
+        } else if (has(lower, "caf[eé]s?|coffee|chai|tea")) {
+            matches = byCategory(places, "Cafes");
+            title = "☕ **Cafes in Jaipur**";
+        } else {
+            matches = new ArrayList<>(byCategory(places, "Food"));
+            matches.addAll(byCategory(places, "Cafes"));
+            if (has(lower, "dinner|restaurants?|dine|dining|romantic")) matches.addAll(byCategory(places, "Bars"));
+            title = "🍽️ **Where to eat in Jaipur**";
+        }
+
+        StringBuilder sb = new StringBuilder(title).append("\n\n");
+        byRating(matches).limit(5).forEach(p -> sb.append(placeLine(p)).append("\n"));
+        others.forEach(n -> sb.append("- ").append(n).append("\n"));
+        if (TripRequestParser.budget(lower, 1) != null) sb.append("\nI don't have menu prices, so check those before you go.");
+        return db(sb.toString().trim(), List.of("Food near Hawa Mahal", "Rooftop restaurants", "Tell me about Lassiwala"));
     }
 
-    // ── AI fallback ─────────────────────────────────────────────────
+    // ── General questions ───────────────────────────────────────────
 
-    private ChatResult aiWithContext(String context, String userMessage) {
-        if (!huggingFaceClient.isConfigured()) {
-            return new ChatResult(
-                    "I'm your Jaipur travel assistant! I can help with:\n\n" +
-                            "- 🏰 **Place info** — \"Tell me about Hawa Mahal\"\n" +
-                            "- 🚌 **Bus routes** — \"How to go from X to Y?\"\n" +
-                            "- 🌤️ **Weather** — \"What's the weather like?\"\n" +
-                            "- 📋 **Trip planning** — \"Plan a 2-day trip\"\n" +
-                            "- 🍽️ **Food** — \"Best cafes in Jaipur\"\n\n" +
-                            "Try one of these queries!",
-                    "DB",
-                    List.of("Tell me about Amber Fort", "What's the weather?", "Plan a 3-day trip"), null);
+    private ChatResult handleGeneralChat(String message) {
+        String lower = message.toLowerCase();
+        if (has(lower, "best time|when (?:to|should)|which month")) {
+            return db(bestTimeText(), List.of("What should I pack?", "Plan a 2-day trip"));
         }
-
-        String prompt = "[INST] You are a helpful Jaipur travel assistant. " +
-                "Answer based on the context provided. Stay factual and concise. " +
-                "Do not invent place names or routes that aren't in the context.\n\n" +
-                "Context:\n" + context + "\n\n" +
-                "User question: " + userMessage + " [/INST]";
-
-        String aiReply = huggingFaceClient.chat(prompt);
-        if (aiReply.isBlank()) {
-            return new ChatResult("I'm sorry, I couldn't generate a response right now. " +
-                    "Try asking about specific places, routes, or weather!", "AI",
-                    List.of("Tell me about Hawa Mahal", "What's the weather?"), null);
+        if (has(lower, "pack|packing|wear|clothes|carry")) {
+            return db("🎒 **What to pack for Jaipur**\n\n- Comfortable walking shoes for forts and stepped paths\n"
+                            + "- Sunscreen, sunglasses and a refillable water bottle\n- Clothes that cover shoulders and knees for temples\n"
+                            + "- A warm layer from November to February, or light cotton from April to September\n"
+                            + "- Some cash for autos, street food and markets",
+                    List.of("Best time to visit Jaipur", "Plan a 2-day trip"));
         }
-        return new ChatResult(aiReply, "AI",
-                List.of("Tell me more", "Plan a trip based on this"), null);
+        if (has(lower, "autos?|rickshaws?|cabs?|taxis?|uber|ola|metro|get around|getting around|transport")) {
+            return db("🛺 **Getting around Jaipur**\n\n- **Walk or cycle-rickshaw** inside the Old City\n"
+                            + "- **Auto-rickshaw** for short trips; agree the fare first\n- **App cabs** (Uber, Ola) for the airport and forts\n"
+                            + "- **City bus** is cheapest; AC 1 goes to Amber Fort\n- **Metro** connects Mansarovar and the Old City",
+                    List.of("Ajmeri Gate to Amber Fort", "Airport to Hawa Mahal"));
+        }
+        if (has(lower, "how many days|how long")) {
+            return db("🗓️ **Two days** covers the main sights at a steady pace. Take **three** if you'd like time for markets, "
+                    + "cafes and a sunset at Nahargarh Fort.", List.of("Plan a 2-day trip", "Plan a 3-day trip"));
+        }
+        return db("I'm not sure about that one. I can help with Jaipur trip plans, places, food, hotels, buses and weather. "
+                + "Try one of these:", STARTERS);
     }
 
-    private String buildContext(String city) {
-        String targetCity = city != null ? city : "Jaipur";
-        StringBuilder ctx = new StringBuilder();
+    // ── AI ──────────────────────────────────────────────────────────
 
-        // Top places summary
-        List<Place> places = placeRepo.findFeaturedByCity(targetCity.toLowerCase());
-        if (!places.isEmpty()) {
-            ctx.append("Popular places in ").append(targetCity).append(": ");
-            places.stream().limit(8)
-                    .forEach(p -> ctx.append(p.getName()).append(" (").append(p.getCategory()).append("), "));
-            ctx.append("\n");
+    /** Lets the AI answer using our facts. Falls back to the database answer if it's off or fails. */
+    private ChatResult withAi(ChatResult facts, String message,
+                              List<ChatMessageRequest.HistoryMessage> history, List<Place> places) {
+        if (!aiClient.isConfigured()) return facts;
+
+        String placeFacts = places.stream()
+                .map(p -> "- " + p.getName() + " (" + p.getCategory() + ", " + p.getArea() + "): " + orUnknown(p.getShortDesc())
+                        + " Entry " + fee(p) + "; hours " + orUnknown(p.getOpenHours()) + "; best time " + orUnknown(p.getBestTime()))
+                .collect(Collectors.joining("\n"));
+
+        List<Map<String, String>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content",
+                "You are Local Buttler, a friendly travel assistant for Jaipur, India. Answer the user's question directly in under "
+                        + "150 words, in the language they use. Use simple markdown (bold and bullet lists only). "
+                        + "Take prices, opening hours, hotels and weather only from the facts below; if a detail isn't there, say you're not sure. "
+                        + "You may use general knowledge about Jaipur's history, culture and food. "
+                        + "Politely decline questions unrelated to travel in Jaipur.\n\n"
+                        + "Today is " + LocalDate.now() + ".\n\nPlaces:\n" + placeFacts
+                        + "\n\nLookup result for this question (may not be relevant):\n" + facts.reply));
+        if (history != null) {
+            history.stream()
+                    .skip(Math.max(0, history.size() - 8))
+                    .filter(h -> h.getContent() != null && !h.getContent().isBlank())
+                    .forEach(h -> messages.add(Map.of(
+                            "role", "assistant".equals(h.getRole()) ? "assistant" : "user", "content", h.getContent())));
         }
+        messages.add(Map.of("role", "user", "content", message));
 
-        // Weather
-        ctx.append(weatherService.getWeatherSummary(targetCity)).append("\n");
-
-        // Bus routes
-        long routes = busRouteRepo.count();
-        ctx.append(targetCity).append(" has ").append(routes).append(" bus routes.\n");
-
-        return ctx.toString();
+        String reply = aiClient.chat(messages);
+        return reply.isBlank() ? facts : new ChatResult(reply, "HYBRID", facts.suggestions, facts.relatedData);
     }
 
     // ── Session management ──────────────────────────────────────────
@@ -744,21 +762,65 @@ public class ChatServiceImpl implements ChatService {
                 .orElseThrow(() -> new ResourceNotFoundException("User", "email", email));
     }
 
-    private String truncate(String s, int max) {
-        return s.length() > max ? s.substring(0, max) + "..." : s;
+    private void saveMessage(ChatSession session, String role, String content, MessageType type) {
+        if (session == null) return;
+        messageRepo.save(ChatMessage.builder().session(session).role(role).content(content).messageType(type).build());
     }
 
-    private int extractNumber(String text, String unit) {
-        try {
-            String[] parts = text.split("\\s+");
-            for (int i = 0; i < parts.length; i++) {
-                if (parts[i].contains(unit) && i > 0) {
-                    return Integer.parseInt(parts[i - 1].replaceAll("[^0-9]", ""));
-                }
-            }
-        } catch (NumberFormatException ignored) {
+    /** Resolves "it" or "there" to the last place the user asked about. */
+    private Place placeFromHistory(String message, List<ChatMessageRequest.HistoryMessage> history, List<Place> places) {
+        if (history == null || !has(message.toLowerCase(), "it|there|that place|this place|nearby")) return null;
+        for (int i = history.size() - 1; i >= 0; i--) {
+            ChatMessageRequest.HistoryMessage earlier = history.get(i);
+            if (earlier.getContent() == null || !"user".equals(earlier.getRole())) continue;
+            Optional<Place> place = placeMatcher.find(earlier.getContent(), places);
+            if (place.isPresent()) return place.get();
         }
-        return -1;
+        return null;
+    }
+
+    private List<Place> byCategory(List<Place> places, String category) {
+        return places.stream().filter(p -> category.equalsIgnoreCase(p.getCategory())).toList();
+    }
+
+    private Stream<Place> byRating(List<Place> places) {
+        Comparator<Place> rating = Comparator.comparing(p -> p.getRating() != null ? p.getRating() : BigDecimal.ZERO);
+        return places.stream().sorted(rating.reversed());
+    }
+
+    private boolean hasTag(Place place, String tag) {
+        return place.getTags().stream().anyMatch(t -> tag.equalsIgnoreCase(t.getTag()));
+    }
+
+    private String placeLine(Place p) {
+        return "- **" + p.getName() + "** (" + orUnknown(p.getArea()) + "): " + orUnknown(p.getTagline())
+                + (p.getRating() != null ? " ⭐ " + p.getRating() : "");
+    }
+
+    private List<String> list(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (JsonProcessingException e) {
+            return List.of();
+        }
+    }
+
+    private static String fee(Place p) {
+        if (p.getEntryFee() == null) return "not listed";
+        return p.getEntryFee().signum() == 0 ? "free" : "₹" + money(p.getEntryFee());
+    }
+
+    private static String orUnknown(String s) {
+        return s == null || s.isBlank() ? "not listed" : s;
+    }
+
+    private static String money(BigDecimal n) {
+        return NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN")).format(n);
+    }
+
+    private static ChatResult db(String reply, List<String> suggestions) {
+        return new ChatResult(reply, "DB", suggestions, null);
     }
 
     private record ChatResult(String reply, String sourceType, List<String> suggestions,

@@ -85,7 +85,7 @@ public class PlannerServiceImpl implements PlannerService {
         if (cityPlaces.isEmpty()) {
             cityPlaces = placeRepository.findAll(); // fallback
         }
-        List<ScoredPlace> scored = scorePlaces(cityPlaces, interests, style, group);
+        List<ScoredPlace> scored = scorePlaces(cityPlaces, interests, req.getPriorityInterests(), style, group);
 
         // 2. Select places based on days and style
         int maxPlaces = days * placesPerDay(style);
@@ -196,12 +196,20 @@ public class PlannerServiceImpl implements PlannerService {
 
     // ── Scoring engine ──────────────────────────────────────────────
 
-    private List<ScoredPlace> scorePlaces(List<Place> places, List<String> interests, String style, String group) {
+    private List<ScoredPlace> scorePlaces(List<Place> places, List<String> interests,
+                                          List<String> priorityInterests, String style, String group) {
+        Set<String> prioritySet = priorityInterests == null ? Set.of() : priorityInterests.stream()
+                .map(String::toLowerCase).collect(Collectors.toSet());
         Set<String> interestSet = interests.stream()
                 .map(String::toLowerCase).collect(Collectors.toSet());
 
+        // Bars only belong in a plan when asked for, or for couples and friends
+        boolean includeBars = interestSet.contains("nightlife") || interestSet.contains("bars")
+                || "couple".equalsIgnoreCase(group) || "friends".equalsIgnoreCase(group);
+
         List<ScoredPlace> scored = new ArrayList<>();
         for (Place p : places) {
+            if (!includeBars && "Bars".equalsIgnoreCase(p.getCategory())) continue;
             double score = 0;
 
             // Must-see boost
@@ -219,6 +227,10 @@ public class PlannerServiceImpl implements PlannerService {
                 if (placeTags.contains(interest) || cat.contains(interest)) {
                     score += 20;
                 }
+            }
+
+            if (prioritySet.stream().anyMatch(i -> placeTags.contains(i) || cat.contains(i))) {
+                score += 40;
             }
 
             // Style adjustments
@@ -284,7 +296,10 @@ public class PlannerServiceImpl implements PlannerService {
         for (int d = 1; d <= days; d++) {
             List<PlannerStop> stops = new ArrayList<>();
             BigDecimal dayCost = BigDecimal.ZERO;
-            int count = Math.min(perDay, areaGrouped.size() - placeIdx);
+            // Spread places evenly so longer trips don't end with empty days
+            int remaining = areaGrouped.size() - placeIdx;
+            int daysLeft = days - d + 1;
+            int count = Math.min(perDay, (remaining + daysLeft - 1) / daysLeft);
 
             for (int s = 0; s < count && placeIdx < areaGrouped.size(); s++) {
                 Place p = areaGrouped.get(placeIdx++).place();
@@ -309,6 +324,8 @@ public class PlannerServiceImpl implements PlannerService {
                         .transportHint(transportHint)
                         .build());
             }
+
+            stops.sort(Comparator.comparingInt(s -> timeRank(s.getSuggestedTimeOfDay())));
 
             String theme = themes[(d - 1) % themes.length];
             if (!stops.isEmpty()) {
@@ -342,6 +359,16 @@ public class PlannerServiceImpl implements PlannerService {
         return dayPlans;
     }
 
+    private int timeRank(String timeOfDay) {
+        return switch (timeOfDay == null ? "" : timeOfDay.toLowerCase()) {
+            case "morning" -> 0;
+            case "late morning" -> 1;
+            case "evening" -> 3;
+            case "night" -> 4;
+            default -> 2;
+        };
+    }
+
     private String resolveTimeOfDay(Place place, int slotIndex, String[] slots) {
         // Use place's bestTimeOfDay hint if available
         String btodJson = place.getBestTimeOfDayJson();
@@ -364,7 +391,10 @@ public class PlannerServiceImpl implements PlannerService {
         BigDecimal fee = p.getEntryFee() != null ? p.getEntryFee() : BigDecimal.ZERO;
         BigDecimal extra = p.getEstimatedSpend() != null ? p.getEstimatedSpend() : BigDecimal.ZERO;
         BigDecimal total = fee.add(extra);
-        return total.compareTo(BigDecimal.ZERO) > 0 ? total : new BigDecimal("50");
+        if (total.signum() > 0) return total;
+        // Free sights cost nothing; allow a little spending at cafes, food stops and markets
+        boolean spendsMoney = Set.of("Food", "Cafes", "Bars", "Shopping").contains(p.getCategory());
+        return spendsMoney ? new BigDecimal("50") : BigDecimal.ZERO;
     }
 
     // ── Budget calculation ──────────────────────────────────────────

@@ -56,6 +56,7 @@ public class JwtService {
 
     public String generateRefreshToken(String email) {
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString()) // keeps tokens issued in the same second distinct
                 .subject(email)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + refreshExpirationMs))

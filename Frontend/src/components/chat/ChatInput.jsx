@@ -27,12 +27,14 @@ export default function ChatInput({ onSend, disabled, placeholder = 'Ask anythin
         disabled={disabled}
         placeholder={placeholder}
         rows={1}
+        maxLength={1000}
         className="flex-1 resize-none bg-transparent text-sm text-ink placeholder:text-ink-faint outline-none leading-relaxed py-1 max-h-28"
         style={{ overflowY: val.split('\n').length > 3 ? 'auto' : 'hidden' }}
       />
       <button
         onClick={send}
         disabled={!val.trim() || disabled}
+        aria-label="Send message"
         className="shrink-0 w-8 h-8 rounded-xl bg-primary flex items-center justify-center text-white disabled:opacity-40 hover:bg-primary-dark transition-colors"
       >
         <Send size={13} />

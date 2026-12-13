@@ -36,9 +36,7 @@ export default function LoginPage() {
 
     setLoading(true)
 
-    await new Promise((r) => setTimeout(r, 300))
-
-    const result = login({
+    const result = await login({
       email: form.email,
       password: form.password,
     })

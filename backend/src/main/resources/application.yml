@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: jaipur-travel
+  config:
+    # Local secrets, never committed. Found whether the app starts from backend/ or the project root.
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:backend/.env[.properties]
 
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/jaipur_travel?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
@@ -43,8 +48,8 @@ app:
 
   huggingface:
     api-key: ${HF_CHAT_API_KEY:}
-    base-url: ${HF_CHAT_BASE_URL:https://api-inference.huggingface.co/models}
-    model: ${HF_CHAT_MODEL:mistralai/Mistral-7B-Instruct-v0.2}
+    base-url: ${HF_CHAT_BASE_URL:https://router.huggingface.co/v1}
+    model: ${HF_CHAT_MODEL:meta-llama/Llama-3.3-70B-Instruct}
 
   weather:
     api-key: ${WEATHER_API_KEY:}

@@ -25,7 +25,7 @@ const DEFAULT_PREFS = {
 export default function PlannerSetupPage() {
   const navigate = useNavigate()
   const { setGeneratedTrip, setLoading } = useItineraryStore()
-  const { addMessage } = useChatStore()
+  const { sendMessage } = useChatStore()
   const { showToast } = useUIStore()
   const [generating, setGenerating] = useState(false)
   const [prefs, setPrefs] = useState(DEFAULT_PREFS)
@@ -54,12 +54,10 @@ export default function PlannerSetupPage() {
   }
 
   const handleSkipToChat = () => {
-    addMessage({
-      role: 'user',
-      type: 'text',
-      text: `I've set up my trip preferences for ${prefs.days} days in ${prefs.city} with a budget of ₹${prefs.budget}. Can you build my itinerary?`,
-      ts: new Date().toISOString(),
-    })
+    sendMessage(
+      `Plan a ${prefs.days}-day Jaipur trip with a total budget of ₹${prefs.budget}, using my trip preferences.`,
+      prefs
+    )
     navigate('/plan/chat')
   }
 

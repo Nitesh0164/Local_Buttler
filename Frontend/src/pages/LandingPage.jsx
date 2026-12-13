@@ -14,12 +14,12 @@ const destinations = [
 export default function LandingPage() {
   const navigate = useNavigate()
   const [prompt, setPrompt] = useState('')
-  const { addMessage } = useChatStore()
+  const { sendMessage } = useChatStore()
   const { setItinerary } = useItineraryStore()
   function submit(event) {
     event.preventDefault()
     if (!prompt.trim()) return navigate('/plan/setup')
-    addMessage({ role: 'user', type: 'text', text: prompt.trim(), ts: new Date().toISOString() })
+    sendMessage(prompt.trim())
     navigate('/plan/chat')
   }
   return <div className="min-h-screen bg-sand"><Navbar /><main>

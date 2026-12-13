@@ -3,13 +3,16 @@ package com.example.jaipurtravel.integration;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
+
 import java.util.*;
 
 /**
- * Wraps the Hugging Face Inference API. Called only from the backend —
- * API key is never exposed to the frontend.
+ * Calls the Hugging Face router, which uses the OpenAI-compatible chat completions format.
+ * Called only from the backend — the API key is never exposed to the frontend.
  */
 @Slf4j
 @Component
@@ -21,11 +24,15 @@ public class HuggingFaceClient {
     private final String model;
 
     public HuggingFaceClient(
-            RestTemplate restTemplate,
             @Value("${app.huggingface.api-key:}") String apiKey,
-            @Value("${app.huggingface.base-url:https://api-inference.huggingface.co/models}") String baseUrl,
-            @Value("${app.huggingface.model:mistralai/Mistral-7B-Instruct-v0.2}") String model) {
-        this.restTemplate = restTemplate;
+            @Value("${app.huggingface.base-url}") String baseUrl,
+            @Value("${app.huggingface.model}") String model) {
+        // Own client with timeouts, so a slow AI provider can't hang the chat
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(30_000);
+        // Buffering sends a Content-Length, which some gateways require
+        this.restTemplate = new RestTemplate(new BufferingClientHttpRequestFactory(factory));
         this.apiKey = apiKey;
         this.baseUrl = baseUrl;
         this.model = model;
@@ -36,42 +43,36 @@ public class HuggingFaceClient {
     }
 
     /**
-     * Sends a prompt to HF and returns the generated text.
-     * Returns empty string on failure (caller should handle gracefully).
+     * Sends a conversation (maps with "role" and "content") and returns the reply.
+     * Returns an empty string on failure so the caller can fall back.
      */
-    public String chat(String prompt) {
-        if (!isConfigured()) {
-            log.warn("HuggingFace API key not configured — skipping AI call");
-            return "";
-        }
+    public String chat(List<Map<String, String>> messages) {
+        if (!isConfigured()) return "";
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.setBearerAuth(apiKey);
+            headers.setBearerAuth(apiKey.trim());
 
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("inputs", prompt);
-            body.put("parameters", Map.of(
-                    "max_new_tokens", 500,
-                    "temperature", 0.7,
-                    "return_full_text", false));
+            Map<String, Object> body = Map.of(
+                    "model", model,
+                    "messages", messages,
+                    "max_tokens", 1200, // leaves room for models that reason before answering
+                    "temperature", 0.4);
 
-            HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
-            String url = baseUrl + "/" + model;
+            ResponseEntity<Map> response = restTemplate.exchange(
+                    baseUrl + "/chat/completions", HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
 
-            ResponseEntity<List> response = restTemplate.exchange(url, HttpMethod.POST, request, List.class);
-
-            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null
-                    && !response.getBody().isEmpty()) {
-                Object first = response.getBody().get(0);
-                if (first instanceof Map) {
-                    Object text = ((Map<?, ?>) first).get("generated_text");
-                    return text != null ? text.toString().trim() : "";
-                }
+            if (response.getBody() != null
+                    && response.getBody().get("choices") instanceof List<?> choices && !choices.isEmpty()
+                    && choices.get(0) instanceof Map<?, ?> choice
+                    && choice.get("message") instanceof Map<?, ?> message
+                    && message.get("content") != null) {
+                return message.get("content").toString().trim();
             }
+            log.warn("AI response had no content");
             return "";
         } catch (Exception e) {
-            log.error("HuggingFace API call failed: {}", e.getMessage());
+            log.error("AI chat call failed: {}", e.getMessage());
             return "";
         }
     }

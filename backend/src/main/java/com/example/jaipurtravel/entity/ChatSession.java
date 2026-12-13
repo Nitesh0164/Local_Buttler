@@ -25,7 +25,7 @@ public class ChatSession {
     private String title;
 
     @OneToMany(mappedBy = "session", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @OrderBy("createdAt ASC")
+    @OrderBy("id ASC") // created_at only has second precision, so a question and its reply can tie
     @Builder.Default
     private List<ChatMessage> messages = new ArrayList<>();
 

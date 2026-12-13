@@ -15,7 +15,7 @@ CREATE DATABASE jaipur_travel;
 ```
 
 ### 2. Environment Variables
-Set these environment variables (or use defaults for local development):
+Copy `.env.example` to `.env` and fill it in, or set these as environment variables (which take priority):
 
 | Variable | Description | Default |
 |----------|-------------|---------|
@@ -26,8 +26,8 @@ Set these environment variables (or use defaults for local development):
 | `JWT_REFRESH_SECRET` | JWT refresh token signing key | built-in dev default |
 | `FRONTEND_URL` | CORS allowed origin | `http://localhost:5173` |
 | `HF_CHAT_API_KEY` | HuggingFace Inference API key | _(empty — chat fallback mode)_ |
-| `HF_CHAT_BASE_URL` | HuggingFace API base URL | `https://api-inference.huggingface.co/models` |
-| `HF_CHAT_MODEL` | HuggingFace model ID | `mistralai/Mistral-7B-Instruct-v0.2` |
+| `HF_CHAT_BASE_URL` | OpenAI-compatible chat API base URL | `https://router.huggingface.co/v1` |
+| `HF_CHAT_MODEL` | HuggingFace model ID | `meta-llama/Llama-3.3-70B-Instruct` |
 | `WEATHER_API_KEY` | OpenWeatherMap API key | _(empty — mock weather mode)_ |
 | `WEATHER_API_BASE_URL` | OpenWeatherMap base URL | `https://api.openweathermap.org/data/2.5` |
 | `WEATHER_CACHE_MINUTES` | Weather cache TTL | `30` |
