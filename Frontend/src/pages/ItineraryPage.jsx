@@ -64,7 +64,7 @@ export default function ItineraryPage() {
     return (
       <div className="min-h-screen bg-sand flex flex-col">
         <Navbar />
-        <div className="max-w-3xl mx-auto w-full px-4 py-8 space-y-5">
+        <div className="max-w-5xl mx-auto w-full px-4 py-8 space-y-5">
           <SkeletonCard height="h-28" lines={1} />
           {[1, 2].map((i) => (
             <SkeletonCard key={i} height="h-56" lines={3} />
@@ -104,8 +104,8 @@ export default function ItineraryPage() {
       <Navbar />
 
       {/* ── TOP SUMMARY STRIP ── */}
-      <div className="bg-gradient-to-r from-primary to-secondary text-white">
-        <div className="max-w-3xl mx-auto px-4 py-5">
+      <div className="itinerary-hero">
+        <div className="max-w-5xl mx-auto px-4 py-5">
           <button
             onClick={() => navigate(-1)}
             className="flex items-center gap-1.5 text-white/70 hover:text-white text-sm mb-4 transition-colors"
@@ -178,7 +178,7 @@ export default function ItineraryPage() {
       </div>
 
       {/* ── CONTENT ── */}
-      <div className="max-w-3xl mx-auto w-full px-4 py-6 pb-24 md:pb-8 space-y-5">
+      <div className="max-w-5xl mx-auto w-full px-4 py-6 pb-24 md:pb-8 space-y-5">
         {/* Budget + trip summary strip */}
         <div className="card p-4">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">

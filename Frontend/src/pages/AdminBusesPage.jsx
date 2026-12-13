@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Navbar from '../components/layout/Navbar'
@@ -74,13 +75,7 @@ export default function AdminBusesPage() {
           ← Back to Admin Dashboard
         </button>
 
-        <h1 className="font-display text-3xl font-bold text-ink mb-2">
-          Manage Bus Routes
-        </h1>
-
-        <p className="text-sm text-ink-muted mb-6">
-          Add and manage Jaipur bus routes, route numbers, stops, fares, and timings.
-        </p>
+<PageHeading eyebrow="WORKSPACE / CONTENT MANAGEMENT" title="Keep the city moving." description="Manage route numbers, stops, fares, and service details." />
 
         <div className="card p-6 mb-8">
           <p className="font-semibold text-ink mb-3">Add New Bus Route</p>

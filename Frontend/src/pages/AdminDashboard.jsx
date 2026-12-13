@@ -1,3 +1,6 @@
+import PageHeading from '../components/layout/PageHeading'
+import { usePlacesStore } from '../store/usePlacesStore'
+import { useBusStore } from '../store/useBusStore'
 import { useNavigate } from 'react-router-dom'
 import { MapPinned, Route, LogOut, PlusCircle } from 'lucide-react'
 import Navbar from '../components/layout/Navbar'
@@ -6,6 +9,8 @@ import { useAuthStore } from '../store/useAuthStore'
 
 export default function AdminDashboard() {
   const navigate = useNavigate()
+  const places = usePlacesStore(s => s.places)
+  const routes = useBusStore(s => s.routes)
   const { user, logout } = useAuthStore()
 
   const handleLogout = () => {
@@ -18,22 +23,7 @@ export default function AdminDashboard() {
       <Navbar />
 
       <div className="flex-1 max-w-5xl mx-auto w-full px-4 py-8 pb-24 md:pb-8">
-        <div className="mb-8 flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <p className="text-sm text-primary font-semibold mb-2">Admin Panel</p>
-            <h1 className="font-display text-3xl md:text-4xl font-bold text-ink mb-2">
-              Welcome, {user?.name || 'Admin'}
-            </h1>
-            <p className="text-sm text-ink-muted">
-              Manage places, routes, and future customer-facing travel data.
-            </p>
-          </div>
-
-          <button onClick={handleLogout} className="btn-secondary gap-2">
-            <LogOut size={15} /> Logout
-          </button>
-        </div>
-
+<PageHeading eyebrow="LOCAL BUTTLER / WORKSPACE" title={`Welcome back, ${user?.name || 'Admin'}.`} description="A thoughtful city guide starts with good information. Keep yours up to date." /><div className="transit-summary"><div><strong>{places.length}</strong><span>Places in your guide</span></div><div><strong>{routes.length}</strong><span>Bus routes</span></div><div><strong>Jaipur</strong><span>Your city</span></div></div>
         <div className="grid md:grid-cols-3 gap-5">
           <button
             onClick={() => navigate('/admin/places')}

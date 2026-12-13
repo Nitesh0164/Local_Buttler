@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Navbar from '../components/layout/Navbar'
@@ -27,23 +28,14 @@ export default function BudgetPage() {
     <div className="min-h-screen bg-sand flex flex-col">
       <Navbar />
 
-      <div className="max-w-3xl mx-auto w-full px-4 py-8 pb-24 md:pb-8">
-        {/* Header */}
-        <div className="mb-8">
-          <h1 className="font-display text-3xl md:text-4xl font-bold text-ink mb-2">
-            Budget Planner
-          </h1>
-          <p className="text-ink-muted text-sm">
-            See exactly how your travel budget breaks down across accommodation, food, transport, and attractions.
-          </p>
-        </div>
-
+      <div className="max-w-5xl mx-auto w-full px-4 py-8 pb-24 md:pb-8">
+<PageHeading eyebrow="SPEND WELL. TRAVEL WELL." title="Good plans. No surprises." description="Give every rupee a purpose. Balance your stay, food, transport, and experiences before you go." />
         {/* Presets */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           {PRESETS.map(p => (
             <button key={p.label}
               onClick={() => { setBudget(p.budget); setDays(p.days) }}
-              className={`card p-3 text-left hover:shadow-lift transition-all ${
+              className={`card p-5 text-left hover:shadow-lift transition-all ${
                 budget === p.budget && days === p.days ? 'border-primary bg-primary-lighter' : ''
               }`}>
               <span className="text-xl mb-1.5 block">{p.icon}</span>
@@ -55,7 +47,7 @@ export default function BudgetPage() {
 
         {/* Controls */}
         <div className="card p-6 mb-5">
-          <h2 className="font-bold text-ink mb-5">Customise Your Budget</h2>
+          <h2 className="font-bold text-ink mb-5">Make the numbers yours</h2>
           <div className="grid sm:grid-cols-3 gap-5 mb-5">
             <div>
               <label className="block text-xs font-semibold text-ink mb-2">Budget per day (₹)</label>
@@ -92,7 +84,7 @@ export default function BudgetPage() {
         {/* Breakdown */}
         <div className="card p-6 mb-5">
           <div className="flex items-center justify-between mb-5">
-            <h2 className="font-bold text-ink">Cost Breakdown</h2>
+            <h2 className="font-bold text-ink">Where your budget goes</h2>
             <div className="text-right">
               <p className="text-[11px] text-ink-faint">Total for {days} days</p>
               <p className="text-2xl font-bold text-primary">{fmt(breakdown.total)}</p>

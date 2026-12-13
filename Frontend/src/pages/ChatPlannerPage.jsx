@@ -172,9 +172,9 @@ Nearby: ${foundPlace.nearby.join(', ')}`
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-sand">
+    <div className="chat-workspace flex overflow-hidden bg-sand">
       {/* Sidebar — hidden on mobile, shown via toggle */}
-      <div className="hidden lg:block shrink-0">
+      <div className="shrink-0">
         <Sidebar />
       </div>
 
@@ -182,16 +182,16 @@ Nearby: ${foundPlace.nearby.join(', ')}`
       <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
         {/* Chat header */}
         <div className="bg-white border-b border-border px-4 h-14 flex items-center gap-3 shrink-0">
-          <button className="lg:hidden p-2 -ml-2 hover:bg-sand rounded-lg" onClick={() => setSidebar(true)}>
+          <button aria-label="Open planner navigation" className="lg:hidden p-2 -ml-2 hover:bg-sand rounded-lg" onClick={() => setSidebar(true)}>
             <Menu size={18} />
           </button>
           <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-secondary flex items-center justify-center shrink-0">
             <Sparkles size={14} className="text-white" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-ink">Jaipur AI Trip Planner</p>
+            <p className="text-sm font-bold text-ink">Your Jaipur planning studio</p>
             <p className="text-[11px] text-accent font-medium flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-accent inline-block" /> Online · Personalised
+              <span className="w-1.5 h-1.5 rounded-full bg-accent inline-block" /> Ideas, routes & itineraries
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -213,7 +213,7 @@ Nearby: ${foundPlace.nearby.join(', ')}`
         </div>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-5 space-y-4">
+        <div className="chat-messages flex-1 overflow-y-auto px-4 py-8 space-y-6">
           {messages.map((msg, i) => (
             <div key={msg.id || i}>
               <ChatBubble message={msg} />
@@ -233,7 +233,7 @@ Nearby: ${foundPlace.nearby.join(', ')}`
         </div>
 
         {/* Input area */}
-        <div className="bg-white border-t border-border px-4 pt-3 pb-4 pb-safe shrink-0">
+        <div className="chat-composer bg-white border-t border-border px-4 pt-4 pb-5 shrink-0">
           {/* Quick prompt chips */}
           <div className="flex gap-2 overflow-x-auto pb-2.5 mb-2.5 scrollbar-none">
             {QUICK_PROMPTS.map(p => (

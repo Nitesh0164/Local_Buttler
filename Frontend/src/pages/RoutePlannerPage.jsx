@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useMemo, useState } from 'react'
 import Navbar from '../components/layout/Navbar'
 import BottomNav from '../components/layout/BottomNav'
@@ -46,18 +47,10 @@ export default function RoutePlannerPage() {
     <div className="min-h-screen bg-sand flex flex-col">
       <Navbar />
 
-      <div className="bg-gradient-to-r from-primary to-secondary text-white px-4 py-6">
-        <div className="max-w-5xl mx-auto">
-          <h1 className="text-3xl font-bold mb-2">🧭 Bus Route Planner</h1>
-          <p className="text-sm text-white/80">
-            Find the best Jaipur bus route between two places, including direct and one-change options.
-          </p>
-        </div>
-      </div>
-
+<div className="page-width pt-8"><PageHeading eyebrow="GETTING AROUND / ROUTE FINDER" title="From here to somewhere good." description="Choose your starting point and destination. Find direct buses and connections along the way." /></div>
       <div className="flex-1 max-w-5xl mx-auto w-full px-4 py-6 pb-24 space-y-6">
         <div className="card p-5">
-          <h2 className="text-xl font-bold text-ink mb-4">Plan Your Journey</h2>
+          <h2 className="font-display text-3xl font-semibold text-ink mb-6">Where are we heading?</h2>
 
           <div className="grid md:grid-cols-2 gap-4">
             <div className="relative">

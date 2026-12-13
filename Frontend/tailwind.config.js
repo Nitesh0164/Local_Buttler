@@ -4,12 +4,12 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary:   { DEFAULT: '#E76F51', dark: '#C4563B', light: '#FEF0EB', lighter: '#FEF9F7' },
-        secondary: { DEFAULT: '#F4A261', light: '#FEF5EC' },
-        accent:    { DEFAULT: '#2A9D8F', dark: '#1E7268', light: '#EAF7F5' },
-        sand:      { DEFAULT: '#FFF8F3', dark: '#F5EDE4' },
-        ink:       { DEFAULT: '#1F2937', muted: '#6B7280', faint: '#9CA3AF' },
-        border:    { DEFAULT: '#E5E7EB', strong: '#D1D5DB' },
+        primary:   { DEFAULT: '#294A3D', dark: '#1D352B', light: '#E8EDDF', lighter: '#F0F3E9' },
+        secondary: { DEFAULT: '#8D9B75', light: '#F0F2E7' },
+        accent:    { DEFAULT: '#A6573E', dark: '#85422F', light: '#F6E9DE' },
+        sand:      { DEFAULT: '#F7F6F0', dark: '#EEEFE5' },
+        ink:       { DEFAULT: '#243D35', muted: '#70796E', faint: '#858D81' },
+        border:    { DEFAULT: '#DFE2D7', strong: '#C8CEBD' },
       },
       fontFamily: {
         sans:    ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],

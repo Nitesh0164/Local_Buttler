@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Trash2, Share2, Eye, Plus, Calendar, Users, DollarSign } from 'lucide-react'
@@ -21,16 +22,15 @@ function SavedTripCard({ trip, onView, onDelete, onShare }) {
       className="card overflow-hidden hover:shadow-lift transition-all duration-200 group"
     >
       {/* Banner */}
-      <div className={`h-36 bg-gradient-to-br ${trip.bg || 'from-amber-100 to-orange-200'} flex items-center justify-center relative overflow-hidden`}>
-        <span className="text-6xl group-hover:scale-110 transition-transform duration-300">{trip.emoji}</span>
+      <div className="h-44 relative overflow-hidden bg-primary-light"><img src="/images/places/Amer-Fort-Jaipur.jpg" alt="Amber Fort, Jaipur" className="w-full h-full object-cover" loading="lazy" />
         <div className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-sm rounded-full px-2.5 py-1 text-[10px] font-bold text-ink capitalize">
           {trip.city}
         </div>
       </div>
 
       {/* Body */}
-      <div className="p-4">
-        <h3 className="font-bold text-ink text-sm mb-1 leading-snug">{trip.title}</h3>
+      <div className="p-5">
+        <h3 className="font-display font-semibold text-ink text-2xl mb-3 leading-snug">{trip.title}</h3>
 
         {/* Meta */}
         <div className="flex flex-wrap gap-x-4 gap-y-1 mb-3">
@@ -69,11 +69,11 @@ function SavedTripCard({ trip, onView, onDelete, onShare }) {
             className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-dark transition-colors">
             <Eye size={12} /> View
           </button>
-          <button onClick={onShare}
+          <button onClick={onShare} aria-label="Share trip"
             className="w-9 h-9 flex items-center justify-center rounded-xl border border-border hover:border-primary hover:text-primary text-ink-muted transition-colors">
             <Share2 size={13} />
           </button>
-          <button onClick={onDelete}
+          <button onClick={onDelete} aria-label="Delete trip"
             className="w-9 h-9 flex items-center justify-center rounded-xl border border-border hover:border-red-200 hover:text-red-500 text-ink-muted transition-colors">
             <Trash2 size={13} />
           </button>
@@ -111,22 +111,7 @@ export default function SavedTripsPage() {
       <Navbar />
 
       <div className="max-w-5xl mx-auto w-full px-4 py-8 pb-24 md:pb-8">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-4 mb-6 flex-wrap">
-          <div>
-            <h1 className="font-display text-3xl md:text-4xl font-bold text-ink mb-1">
-              Saved Trips
-            </h1>
-            <p className="text-ink-muted text-sm">
-              {trips.length} trip{trips.length !== 1 ? 's' : ''} saved
-            </p>
-          </div>
-          <button onClick={() => navigate('/plan/setup')}
-            className="btn-primary gap-2">
-            <Plus size={15} /> New Trip
-          </button>
-        </div>
-
+<PageHeading eyebrow="YOUR PERSONAL COLLECTION" title="Good trips, worth keeping." description={`${trips.length} saved trips. Pick up where you left off, or start something new.`}><button onClick={() => navigate('/plan/setup')} className="btn-primary"><Plus size={15} /> New trip</button></PageHeading>
         {trips.length === 0 ? (
           <EmptyState
             icon="🔖"

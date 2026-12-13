@@ -1,3 +1,4 @@
+import PlaceImage from './PlaceImage'
 import { MapPin, Clock, Timer, Sun, Star, Plus, ExternalLink } from 'lucide-react'
 import Modal from '../ui/Modal'
 import Badge from '../ui/Badge'
@@ -17,8 +18,7 @@ export default function PlaceDetailModal({ place, open, onClose }) {
   return (
     <Modal open={open} onClose={onClose} maxWidth="max-w-lg">
       {/* Banner */}
-      <div className={`h-52 bg-gradient-to-br ${place.bg} flex items-center justify-center relative overflow-hidden`}>
-        <span className="text-8xl drop-shadow-lg">{place.emoji}</span>
+      <div className="h-64 relative overflow-hidden bg-sand"><PlaceImage place={place} className="w-full h-full object-cover" />
         {/* Rating pill */}
         <div className="absolute bottom-3 right-4 flex items-center gap-1.5 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-sm">
           <Star size={12} className="text-amber-400 fill-amber-400" />
@@ -44,7 +44,7 @@ export default function PlaceDetailModal({ place, open, onClose }) {
 
         {/* Tags */}
         <div className="flex flex-wrap gap-1.5">
-          {place.tags.map(t => <Badge key={t} label={t} />)}
+          {(place.tags || []).map(t => <Badge key={t} label={t} />)}
         </div>
 
         {/* Meta grid */}
