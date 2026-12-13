@@ -59,7 +59,9 @@ public class ChatController {
         return ResponseEntity.ok(ApiResponse.ok("Session deleted"));
     }
 
+    /** Null for guests, who can chat but have no saved history. */
     private String extractEmail(Authentication auth) {
+        if (auth == null || !(auth.getPrincipal() instanceof UserDetails)) return null;
         return ((UserDetails) auth.getPrincipal()).getUsername();
     }
 }

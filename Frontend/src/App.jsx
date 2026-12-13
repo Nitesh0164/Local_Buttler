@@ -17,18 +17,65 @@ import AdminRoute from './components/auth/AdminRoute'
 import AdminPlacesPage from './pages/AdminPlacesPage'
 import AdminBusesPage from './pages/AdminBusesPage'
 import RoutePlannerPage from './pages/RoutePlannerPage'
+
 export default function App() {
   return (
     <BrowserRouter>
       <Toast />
       <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/plan/setup" element={<PlannerSetupPage />} />
-        <Route path="/plan/chat" element={<ChatPlannerPage />} />
-        <Route path="/itinerary" element={<ItineraryPage />} />
-        <Route path="/explore" element={<ExplorePage />} />
-        <Route path="/budget" element={<BudgetPage />} />
+        {/* Public routes — Login & Signup */}
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/signup" element={<SignupPage />} />
 
+        {/* Protected routes — user must be logged in */}
+        <Route
+          path="/"
+          element={
+            <ProtectedRoute>
+              <LandingPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/plan/setup"
+          element={
+            <ProtectedRoute>
+              <PlannerSetupPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/plan/chat"
+          element={
+            <ProtectedRoute>
+              <ChatPlannerPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/itinerary"
+          element={
+            <ProtectedRoute>
+              <ItineraryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/explore"
+          element={
+            <ProtectedRoute>
+              <ExplorePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/budget"
+          element={
+            <ProtectedRoute>
+              <BudgetPage />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/saved"
           element={
@@ -37,10 +84,24 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/buses"
+          element={
+            <ProtectedRoute>
+              <BusRoutesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/route-planner"
+          element={
+            <ProtectedRoute>
+              <RoutePlannerPage />
+            </ProtectedRoute>
+          }
+        />
 
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
-
+        {/* Admin routes */}
         <Route
           path="/admin"
           element={
@@ -49,24 +110,25 @@ export default function App() {
             </AdminRoute>
           }
         />
-      <Route path="/buses" element={<BusRoutesPage />} />
-        <Route path="*" element={<LandingPage />} />
         <Route
-  path="/admin/places"
-  element={
-    <AdminRoute>
-      <AdminPlacesPage />
-    </AdminRoute>
-  }
-/>
+          path="/admin/places"
+          element={
+            <AdminRoute>
+              <AdminPlacesPage />
+            </AdminRoute>
+          }
+        />
+        <Route
+          path="/admin/buses"
+          element={
+            <AdminRoute>
+              <AdminBusesPage />
+            </AdminRoute>
+          }
+        />
 
-<Route
-  path="/admin/buses"
-  element={
-    <AdminRoute>
-      <AdminBusesPage /></AdminRoute>}/>
-
-      <Route path="/route-planner" element={<RoutePlannerPage />} />
+        {/* Catch-all — redirect to login */}
+        <Route path="*" element={<LoginPage />} />
       </Routes>
     </BrowserRouter>
   )

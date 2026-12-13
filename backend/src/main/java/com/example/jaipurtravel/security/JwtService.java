@@ -26,10 +26,19 @@ public class JwtService {
             @Value("${app.jwt.access-expiration-ms}") long accessExpirationMs,
             @Value("${app.jwt.refresh-expiration-ms}") long refreshExpirationMs
     ) {
+        requireStrong("JWT_ACCESS_SECRET", accessSecret);
+        requireStrong("JWT_REFRESH_SECRET", refreshSecret);
         this.accessKey = Keys.hmacShaKeyFor(padSecret(accessSecret));
         this.refreshKey = Keys.hmacShaKeyFor(padSecret(refreshSecret));
         this.accessExpirationMs = accessExpirationMs;
         this.refreshExpirationMs = refreshExpirationMs;
+    }
+
+    /** Anyone who knows or guesses a secret can log in as any user, so refuse to start without a real one. */
+    private static void requireStrong(String name, String secret) {
+        if (secret == null || secret.length() < 32) {
+            throw new IllegalStateException(name + " must be set to a random value of at least 32 characters. See backend/.env.example.");
+        }
     }
 
     // --- Access token ---
@@ -56,6 +65,7 @@ public class JwtService {
 
     public String generateRefreshToken(String email) {
         return Jwts.builder()
+                .id(java.util.UUID.randomUUID().toString()) // keeps tokens issued in the same second distinct
                 .subject(email)
                 .issuedAt(new Date())
                 .expiration(new Date(System.currentTimeMillis() + refreshExpirationMs))

@@ -63,10 +63,9 @@ public class ChatRateLimiter implements Filter {
     }
 
     private String resolveKey(HttpServletRequest req) {
-        // Use Authorization header email if available
-        String auth = req.getHeader("Authorization");
-        if (auth != null && auth.startsWith("Bearer ")) {
-            return "user:" + auth.hashCode(); // cheap key from token
+        // Only trust a verified user: a raw header can be changed on every request to dodge the limit
+        if (req.getUserPrincipal() != null) {
+            return "user:" + req.getUserPrincipal().getName();
         }
         return "ip:" + req.getRemoteAddr();
     }

@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, MessageCircle, ChevronLeft } from 'lucide-react'
 import Navbar from '../components/layout/Navbar'
@@ -24,7 +25,7 @@ const DEFAULT_PREFS = {
 export default function PlannerSetupPage() {
   const navigate = useNavigate()
   const { setGeneratedTrip, setLoading } = useItineraryStore()
-  const { addMessage } = useChatStore()
+  const { sendMessage } = useChatStore()
   const { showToast } = useUIStore()
   const [generating, setGenerating] = useState(false)
   const [prefs, setPrefs] = useState(DEFAULT_PREFS)
@@ -53,12 +54,10 @@ export default function PlannerSetupPage() {
   }
 
   const handleSkipToChat = () => {
-    addMessage({
-      role: 'user',
-      type: 'text',
-      text: `I've set up my trip preferences for ${prefs.days} days in ${prefs.city} with a budget of ₹${prefs.budget}. Can you build my itinerary?`,
-      ts: new Date().toISOString(),
-    })
+    sendMessage(
+      `Plan a ${prefs.days}-day Jaipur trip with a total budget of ₹${prefs.budget}, using my trip preferences.`,
+      prefs
+    )
     navigate('/plan/chat')
   }
 
@@ -74,17 +73,10 @@ export default function PlannerSetupPage() {
           <ChevronLeft size={15} /> Back to home
         </button>
 
-        <div className="mb-8">
-          <h1 className="font-display text-3xl md:text-4xl font-bold text-ink mb-2">
-            Set Up Your Trip
-          </h1>
-          <p className="text-ink-muted text-sm">
-            Tell us about your trip and we&apos;ll craft a personalised Jaipur itinerary.
-          </p>
-        </div>
+<PageHeading eyebrow="THE JOURNEY STARTS HERE" title="A trip with your name on it." description="A few thoughtful details are all we need. Set your pace, choose your interests, and make room for discovery." />
 
         <div className="grid lg:grid-cols-[1fr_300px] gap-6 items-start">
-          <div className="card p-6">
+          <div className="card p-6 md:p-8">
             <PlannerForm value={prefs} onChange={setPrefs} />
 
             <div className="flex flex-col sm:flex-row gap-3 mt-8 pt-6 border-t border-border">
@@ -103,7 +95,7 @@ export default function PlannerSetupPage() {
                   </>
                 ) : (
                   <>
-                    <span>✨</span> Generate My Itinerary <ArrowRight size={15} />
+                    Build my itinerary <ArrowRight size={15} />
                   </>
                 )}
               </button>

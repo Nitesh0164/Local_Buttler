@@ -1,121 +1,90 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { api } from '../services/api'
 
-const ADMIN_EMAIL = 'admin@jaipur.com'
-const ADMIN_PASSWORD = 'admin123'
+const SIGNED_OUT = { user: null, accessToken: null, refreshToken: null, isAuthenticated: false }
+
+const toSession = ({ user, accessToken, refreshToken }) => ({
+  user: { id: user.id, name: user.name, email: user.email, role: user.role },
+  accessToken,
+  refreshToken,
+  isAuthenticated: true,
+})
+
+function expiresSoon(token) {
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+    return payload.exp * 1000 < Date.now() + 30000
+  } catch {
+    return true
+  }
+}
+
+let refreshing = null
 
 export const useAuthStore = create(
   persist(
-    (set, get) => ({
-      users: [
-        {
-          id: 'admin_001',
-          name: 'Admin',
-          email: ADMIN_EMAIL,
-          password: ADMIN_PASSWORD,
-          role: 'ADMIN',
+    (set, get) => {
+      const authenticate = async (path, body) => {
+        try {
+          const data = await api(path, { method: 'POST', body })
+          set(toSession(data))
+          return { success: true, user: get().user }
+        } catch (error) {
+          return { success: false, message: error.message }
+        }
+      }
+
+      return {
+        ...SIGNED_OUT,
+
+        signup: ({ name, email, password }) =>
+          authenticate('/api/auth/signup', { name: name.trim(), email: email.trim(), password }),
+
+        login: ({ email, password }) => authenticate('/api/auth/login', { email: email.trim(), password }),
+
+        logout: () => {
+          const { refreshToken } = get()
+          set(SIGNED_OUT)
+          // Signing out here always works; telling the server is best effort
+          if (refreshToken) {
+            api('/api/auth/logout', { method: 'POST', body: { refreshToken } }).catch(() => {})
+          }
         },
-      ],
-      user: null,
-      token: null,
-      isAuthenticated: false,
 
-      signup: ({ name, email, password }) => {
-        const normalizedEmail = email.trim().toLowerCase()
+        /**
+         * A valid access token, renewed first if it's about to expire. Null when signed out.
+         * Signs the user out if the session can't be renewed.
+         */
+        getToken: async () => {
+          const { accessToken, refreshToken } = get()
+          if (!refreshToken) return null
+          if (!expiresSoon(accessToken)) return accessToken
 
-        const existingUser = get().users.find(
-          (u) => u.email.toLowerCase() === normalizedEmail
-        )
-
-        if (existingUser) {
-          return { success: false, message: 'User already exists' }
-        }
-
-        const role = normalizedEmail === ADMIN_EMAIL ? 'ADMIN' : 'USER'
-
-        const newUser = {
-          id: `user_${Date.now()}`,
-          name,
-          email: normalizedEmail,
-          password,
-          role,
-        }
-
-        const updatedUsers = [...get().users, newUser]
-        const token = `mock_token_${Date.now()}`
-
-        set({
-          users: updatedUsers,
-          user: {
-            id: newUser.id,
-            name: newUser.name,
-            email: newUser.email,
-            role: newUser.role,
-          },
-          token,
-          isAuthenticated: true,
-        })
-
-        return {
-          success: true,
-          user: {
-            id: newUser.id,
-            name: newUser.name,
-            email: newUser.email,
-            role: newUser.role,
-          },
-        }
-      },
-
-      login: ({ email, password }) => {
-        const normalizedEmail = email.trim().toLowerCase()
-
-        const existingUser = get().users.find(
-          (u) => u.email.toLowerCase() === normalizedEmail
-        )
-
-        if (!existingUser) {
-          return { success: false, message: 'User not found' }
-        }
-
-        if (existingUser.password !== password) {
-          return { success: false, message: 'Invalid password' }
-        }
-
-        const token = `mock_token_${Date.now()}`
-
-        set({
-          user: {
-            id: existingUser.id,
-            name: existingUser.name,
-            email: existingUser.email,
-            role: existingUser.role,
-          },
-          token,
-          isAuthenticated: true,
-        })
-
-        return {
-          success: true,
-          user: {
-            id: existingUser.id,
-            name: existingUser.name,
-            email: existingUser.email,
-            role: existingUser.role,
-          },
-        }
-      },
-
-      logout: () => {
-        set({
-          user: null,
-          token: null,
-          isAuthenticated: false,
-        })
-      },
-    }),
+          // Refresh tokens are single use, so simultaneous callers must share one request
+          refreshing ??= api('/api/auth/refresh', { method: 'POST', body: { refreshToken } }).finally(() => {
+            refreshing = null
+          })
+          try {
+            const data = await refreshing
+            if (get().refreshToken === refreshToken) set(toSession(data))
+            return data.accessToken
+          } catch (error) {
+            if (error.status === 401 && get().refreshToken === refreshToken) set(SIGNED_OUT)
+            throw error
+          }
+        },
+      }
+    },
     {
       name: 'complete-jaipur-auth',
+      version: 2,
+      // Version 0 kept plain-text passwords in the browser, and version 1 allowed a demo admin
+      // with no backend account. Keep only real sessions.
+      migrate: (state, version) => (version >= 1 && state.refreshToken ? state : SIGNED_OUT),
+      partialize: ({ user, accessToken, refreshToken, isAuthenticated }) => ({
+        user, accessToken, refreshToken, isAuthenticated,
+      }),
     }
   )
 )

@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router-dom'
+import PageHeading from '../components/layout/PageHeading'
 import { useState, useMemo } from 'react'
 import Navbar from '../components/layout/Navbar'
 import BottomNav from '../components/layout/BottomNav'
@@ -11,7 +13,8 @@ import { motion } from 'framer-motion'
 const FILTERS = ['All', 'Heritage', 'Food', 'Cafes', 'Shopping', 'Hidden Gems', 'Photography']
 
 export default function ExplorePage() {
-  const [query, setQuery] = useState('')
+  const [searchParams] = useSearchParams()
+  const [query, setQuery] = useState(() => searchParams.get('q') || '')
   const [activeFilter, setFilter] = useState('All')
   const [selectedPlace, setSelected] = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
@@ -68,18 +71,9 @@ export default function ExplorePage() {
       <Navbar />
 
       <div className="max-w-6xl mx-auto w-full px-4 py-8 pb-24 md:pb-8">
-        {/* Header */}
-        <div className="mb-6">
-          <h1 className="font-display text-3xl md:text-4xl font-bold text-ink mb-2">
-            Explore Jaipur
-          </h1>
-          <p className="text-ink-muted text-sm">
-            {places.length}+ handpicked places — heritage forts, hidden cafes, and everything in between.
-          </p>
-        </div>
-
-        {/* Search + Filter */}
-        <div className="flex flex-col gap-3 mb-6">
+<PageHeading eyebrow="THE CITY, CURATED" title="Find your kind of Jaipur." description={`Discover ${places.length} places, from grand palaces to the city's quieter corners.`} />
+        <section className="explore-banner"><div><p className="eyebrow">TAKE THE SCENIC ROUTE</p><h2>Some places stay with you.</h2><p className="text-sm text-ink-muted leading-7 mt-3">Find a new favourite. Explore by interest, neighbourhood, or that place you have always wanted to see.</p></div><img src="/images/places/city-palace-jaipur-rajasthan-1.jpg" alt="The ornate architecture of City Palace" /></section>
+        <div className="explore-toolbar flex flex-col gap-4 mb-6">
           <SearchBar
             value={query}
             onChange={setQuery}
@@ -119,7 +113,7 @@ export default function ExplorePage() {
             }
           />
         ) : (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {filtered.map((place, i) => (
               <motion.div
                 key={place.id}

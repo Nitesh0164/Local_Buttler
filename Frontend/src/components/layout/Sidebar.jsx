@@ -1,3 +1,4 @@
+import { Brand } from './Navbar'
 import { Link, useLocation } from 'react-router-dom'
 import { MapPin, Plus, Bookmark, Search, DollarSign, MessageCircle, ChevronLeft } from 'lucide-react'
 import { useSavedTripsStore } from '../../store/useSavedTripsStore'
@@ -23,22 +24,15 @@ export default function Sidebar() {
       )}
 
       <aside className={`
-        fixed top-0 left-0 h-full w-60 bg-white border-r border-border z-40 flex flex-col
+        fixed top-0 left-0 h-full w-64 workspace-sidebar border-r border-border z-40 flex flex-col
         transition-transform duration-200
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}
         lg:translate-x-0 lg:static lg:h-auto
       `}>
         {/* Logo */}
-        <div className="px-5 h-14 flex items-center justify-between border-b border-border">
-          <Link to="/" className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-primary flex items-center justify-center">
-              <MapPin size={14} className="text-white" />
-            </div>
-            <span className="font-display text-lg font-bold">
-              Complete<span className="text-primary">Jaipur</span>
-            </span>
-          </Link>
-          <button className="lg:hidden p-1 hover:bg-sand rounded" onClick={() => setSidebar(false)}>
+        <div className="px-5 h-20 flex items-center justify-between border-b border-border">
+          <Brand />
+          <button aria-label="Close sidebar" className="lg:hidden p-1 hover:bg-sand rounded" onClick={() => setSidebar(false)}>
             <ChevronLeft size={16} />
           </button>
         </div>

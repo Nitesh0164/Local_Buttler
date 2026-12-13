@@ -20,6 +20,9 @@ public class GeneratePlannerRequest {
 
     private List<String> interests;
 
+    /** Interests the traveller asked for explicitly; matching places are picked first. */
+    private List<String> priorityInterests;
+
     private String travelStyle;   // budget, comfort, premium, relaxed, fast-paced, family-friendly
 
     private String groupType;     // solo, couple, family, friends

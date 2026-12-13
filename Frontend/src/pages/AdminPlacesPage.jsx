@@ -1,3 +1,4 @@
+import PageHeading from '../components/layout/PageHeading'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Navbar from '../components/layout/Navbar'
@@ -72,12 +73,7 @@ export default function AdminPlacesPage() {
           ← Back to Admin Dashboard
         </button>
 
-        <h1 className="font-display text-3xl font-bold text-ink mb-2">
-          Manage Places
-        </h1>
-        <p className="text-sm text-ink-muted mb-6">
-          Add and manage Jaipur places, cafes, heritage spots, and markets.
-        </p>
+<PageHeading eyebrow="WORKSPACE / CONTENT MANAGEMENT" title="Places with a story." description="Manage the places, cafés, landmarks, and markets in your city guide." />
 
         <div className="card p-6 mb-8">
           <p className="font-semibold text-ink mb-3">Add New Place</p>

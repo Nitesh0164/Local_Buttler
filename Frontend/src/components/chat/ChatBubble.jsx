@@ -1,12 +1,13 @@
 import { motion } from 'framer-motion'
-import { Sparkles, User } from 'lucide-react'
+import { RotateCcw, Sparkles, User } from 'lucide-react'
 import { fmt } from '../../utils/formatCurrency'
 import Badge from '../ui/Badge'
 import { useNavigate } from 'react-router-dom'
 import { useItineraryStore } from '../../store/useItineraryStore'
+import FormattedText from './FormattedText'
 
 // --- ChatBubble ---
-export function ChatBubble({ message }) {
+export function ChatBubble({ message, onRetry }) {
   const isAI = message.role === 'ai'
   return (
     <motion.div
@@ -25,15 +26,23 @@ export function ChatBubble({ message }) {
           <div className={`px-4 py-3 rounded-2xl text-sm leading-relaxed ${
             isAI ? 'bg-white border border-border text-ink rounded-tl-sm shadow-sm' : 'bg-primary text-white rounded-tr-sm'
           }`}>
-            {message.text}
+            {isAI ? <FormattedText text={message.text} /> : <p className="whitespace-pre-wrap break-words">{message.text}</p>}
+          </div>
+        )}
+        {message.type === 'error' && (
+          <div role="alert" className="px-4 py-3 rounded-2xl rounded-tl-sm text-sm leading-relaxed bg-red-50 border border-red-200 text-red-700">
+            <p>{message.text}</p>
+            <button onClick={() => onRetry?.(message)} className="mt-2 inline-flex items-center gap-1.5 font-semibold hover:underline">
+              <RotateCcw size={13} /> Try again
+            </button>
           </div>
         )}
         {message.type === 'itinerary_card' && (
           <div className="space-y-2 w-full">
-            <div className="bg-white border border-border rounded-2xl rounded-tl-sm px-4 py-3 text-sm text-ink shadow-sm">
-              {message.text}
+            <div className="bg-white border border-border rounded-2xl rounded-tl-sm px-4 py-3 text-sm leading-relaxed text-ink shadow-sm">
+              <FormattedText text={message.text} />
             </div>
-            <AIResponseCard itinerary={message.itinerary} />
+            <AIResponseCard trip={message.trip} />
           </div>
         )}
         {message.type === 'typing' && (
@@ -54,17 +63,20 @@ export function ChatBubble({ message }) {
 }
 
 // --- AIResponseCard (compact inline preview) ---
-export function AIResponseCard({ itinerary }) {
+export function AIResponseCard({ trip }) {
+  const { itinerary } = trip
   const navigate = useNavigate()
-  const { setItinerary } = useItineraryStore()
+  const { setGeneratedTrip } = useItineraryStore()
 
   const handleView = () => {
-    setItinerary(itinerary)
+    setGeneratedTrip(trip)
     navigate('/itinerary')
   }
 
   const day1 = itinerary?.days?.[0]
   const totalCost = itinerary?.totalCost
+  const previewItems = day1?.periods[0]?.items ?? []
+  const moreStops = itinerary.days.reduce((a, d) => a + d.periods.reduce((b, p) => b + p.items.length, 0), 0) - previewItems.length
 
   return (
     <div className="card overflow-hidden w-full">
@@ -73,7 +85,7 @@ export function AIResponseCard({ itinerary }) {
         <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center shadow-sm text-base">🗺️</div>
         <div>
           <p className="font-semibold text-ink text-sm">{itinerary.title}</p>
-          <p className="text-xs text-ink-muted">{itinerary.days.length} days · {fmt(totalCost)} estimated</p>
+          <p className="text-xs text-ink-muted">{itinerary.days.length} {itinerary.days.length === 1 ? 'day' : 'days'} · {fmt(totalCost)} estimated</p>
         </div>
       </div>
 
@@ -82,7 +94,7 @@ export function AIResponseCard({ itinerary }) {
         <div className="px-4 py-3">
           <p className="section-label mb-2">{day1.emoji} {day1.theme}</p>
           <div className="space-y-2">
-            {day1.periods[0]?.items.map(item => (
+            {previewItems.map(item => (
               <div key={item.id} className="flex items-center gap-3">
                 <span className="text-[11px] text-ink-faint font-mono w-14 shrink-0">{item.time}</span>
                 <div className="flex-1 min-w-0">
@@ -93,7 +105,9 @@ export function AIResponseCard({ itinerary }) {
               </div>
             ))}
           </div>
-          <p className="text-[11px] text-ink-faint mt-2">+{itinerary.days.reduce((a,d) => a + d.periods.reduce((b,p) => b + p.items.length, 0), 0) - 2} more stops across {itinerary.days.length} days</p>
+          {moreStops > 0 && (
+            <p className="text-[11px] text-ink-faint mt-2">+{moreStops} more {moreStops === 1 ? 'stop' : 'stops'} in the full plan</p>
+          )}
         </div>
       )}
 

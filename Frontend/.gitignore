@@ -1,15 +1,13 @@
-# Backend
-backend/target/
-backend/.env
-backend/*.log
+# Generated: run "npm install" and "npm run build"
+node_modules/
+dist/
 
-# Frontend
-cj/node_modules/
-cj/dist/
-cj/.env
-cj/.env.local
-cj/.env.development
-cj/.env.production
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # IDE
 .vscode/
@@ -18,8 +16,3 @@ cj/.env.production
 # OS
 .DS_Store
 Thumbs.db
-
-# Secrets
-*.pem
-*.key
-application-local.yml

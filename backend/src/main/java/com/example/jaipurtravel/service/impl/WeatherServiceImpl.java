@@ -49,7 +49,7 @@ public class WeatherServiceImpl implements WeatherService {
 
         CurrentWeather cw = parseCurrentFromApi(data);
         return WeatherResponse.builder()
-                .city(city).type("CURRENT").current(cw)
+                .city(city).type("CURRENT").current(cw).live(true)
                 .fetchedAt(LocalDateTime.now().toString()).build();
     }
 
@@ -63,7 +63,7 @@ public class WeatherServiceImpl implements WeatherService {
 
         List<ForecastDay> days = parseForecastFromApi(data);
         return WeatherResponse.builder()
-                .city(city).type("FORECAST").forecast(days)
+                .city(city).type("FORECAST").forecast(days).live(true)
                 .fetchedAt(LocalDateTime.now().toString()).build();
     }
 

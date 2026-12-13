@@ -62,6 +62,8 @@ public class SecurityConfig {
                     .requestMatchers(HttpMethod.GET,  "/api/hotels/**").permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/hotels/search-live").permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/hotels/live-city-search").permitAll()
+                    // Public chat: guests can ask questions; saved sessions still need a login
+                    .requestMatchers(HttpMethod.POST, "/api/chat/message").permitAll()
                     // Admin endpoints
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     // Everything else requires authentication
